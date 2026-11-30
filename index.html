@@ -1674,6 +1674,7 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
     <span>Next signal check: <strong id="sigNextTime">—</strong></span>
     <span id="signalCaptureStatus" style="color:var(--muted2)">Data capture: waiting for the first fresh NSE quote</span>
     <span id="signalRetentionStatus" style="color:var(--muted2)">Signal display: retained for 10 min after generation</span>
+    <span id="signalSchedulerStatus" style="color:var(--muted2)">Signal engine: waiting for scheduled slot</span>
     <span style="color:var(--muted)">Slots: 10:30 · 11:15 · 12:00 · 12:30 · 13:30 · 14:30 IST · first slot needs 60m capture; later slots need 30m</span>
   </div>
 
@@ -4356,6 +4357,8 @@ function updateSignalRetentionStatus() {
 
 function renderSignalDataNeeded(slotKey, readiness, detail = "") {
   updateSignalCaptureStatus(readiness);
+  const slotTimeForStatus = String(slotKey || "").split("|")[1] || "scheduled";
+  setSignalSchedulerStatus(`${slotTimeForStatus} · waiting for required data; automatic retry every 15s while slot is open`, "#f59e0b");
   // Do not replace a just-generated signal during its guaranteed display hold.
   if (currentSignal?.displayUntil && Date.now() < +currentSignal.displayUntil) return;
 
@@ -8019,6 +8022,59 @@ function renderSignalIdle() {
   if (live) live.disabled = true;
 }
 
+// Scheduled signal checks run independently from the dashboard's general
+// market-data refresh intervals. A status heartbeat makes it clear whether
+// the scheduler is actually running or merely showing the next-slot label.
+function setSignalSchedulerStatus(message, color = "var(--muted2)") {
+  const el = document.getElementById("signalSchedulerStatus");
+  if (!el) return;
+  el.textContent = `Signal engine: ${message}`;
+  el.style.color = color;
+}
+
+function signalSchedulerTick() {
+  if (document.hidden) {
+    setSignalSchedulerStatus("paused · this browser tab is hidden");
+    return;
+  }
+  if (!canRunSignalEngine()) {
+    setSignalSchedulerStatus("paused · outside the active market session");
+    return;
+  }
+  if (_bootstrapPromise) {
+    setSignalSchedulerStatus("waiting for the initial market-data refresh to finish", "#f59e0b");
+    return;
+  }
+
+  const slotKey = currentSignalSlot();
+  if (!slotKey) {
+    setSignalSchedulerStatus(`armed · next ${getNextSignalTime()}`);
+    return;
+  }
+
+  const slotTime = slotKey.split("|")[1] || "scheduled";
+  if (!isSignalTime()) {
+    setSignalSchedulerStatus(`${slotTime} slot already processed · monitoring next slot`);
+    return;
+  }
+  const capture = getSignalCaptureReadiness(slotKey);
+  if (!capture.ready) {
+    setSignalSchedulerStatus(`waiting for observed capture · ${capture.reason}`, "#f59e0b");
+    renderSignalDataNeeded(slotKey, capture);
+    return;
+  }
+  if (signalEngineBusy) {
+    setSignalSchedulerStatus(`checking ${slotTime} · waiting for market-data response`, "#f59e0b");
+    return;
+  }
+
+  setSignalSchedulerStatus(`auto-checking ${slotTime} · retries every 15s within its 5-minute window`, "#22c55e");
+  runSignalEngine(false, true).catch(error => {
+    console.error("Scheduled signal check failed:", error);
+    setSignalSchedulerStatus(`${slotTime} check failed · will retry while the slot is open`, "#f59e0b");
+  });
+}
+
 // Main signal runner — gathers all live data and computes signal
 // logEvent=false on page load (render only); true for scheduled signal minutes.
 async function runSignalEngine(force = false, logEvent = false) {
@@ -8043,12 +8099,16 @@ async function runSignalEngine(force = false, logEvent = false) {
   if (logEvent && scheduledSlot) {
     const capture = getSignalCaptureReadiness(scheduledSlot);
     if (!capture.ready) {
+      setSignalSchedulerStatus(`waiting for observed capture · ${capture.reason}`, "#f59e0b");
       renderSignalDataNeeded(scheduledSlot, capture);
       return;
     }
   }
 
   signalEngineBusy = true;
+  if (logEvent && scheduledSlot) {
+    setSignalSchedulerStatus(`checking ${scheduledSlot.split("|")[1]} · validating live NSE data`, "#f59e0b");
+  }
   try {
     // Scheduled signals must use a fresh same-day NSE index snapshot. Do not
     // score with stale DOM text, yesterday's close or a hard-coded VIX value.
@@ -8142,12 +8202,14 @@ async function runSignalEngine(force = false, logEvent = false) {
         const blockedReadiness = missing.length
           ? { ...capture, ready: false, reason: `More data needed: ${missing.join(", ")}.` }
           : capture;
+        setSignalSchedulerStatus(`waiting for confirmation data · ${blockedReadiness.reason}`, "#f59e0b");
         renderSignalDataNeeded(scheduledSlot, blockedReadiness);
         return;
       }
       // A slow data response that arrives after this slot's retry window has
       // closed is not allowed to generate a late signal.
       if (currentSignalSlot() !== scheduledSlot) {
+        setSignalSchedulerStatus(`${scheduledSlot.split("|")[1]} retry window elapsed · no late signal generated`, "#f59e0b");
         renderSignalDataNeeded(scheduledSlot, { ...capture, ready: false,
           reason: "More data needed: the scheduled evaluation window elapsed while market data was loading." });
         return;
@@ -8168,8 +8230,14 @@ async function runSignalEngine(force = false, logEvent = false) {
       try { localStorage.setItem("marketDashboard.lastSignalSlot", lastSignalTime); } catch {}
     }
     renderSignal(sig, inputs, logEvent);
+    if (logEvent && scheduledSlot) {
+      setSignalSchedulerStatus(`signal evaluated for ${scheduledSlot.split("|")[1]} · next ${getNextSignalTime()}`, "#22c55e");
+    }
   } catch (e) {
     console.error("Signal engine error:", e);
+    if (logEvent && scheduledSlot) {
+      setSignalSchedulerStatus(`${scheduledSlot.split("|")[1]} data check failed · retrying if the slot remains open`, "#f59e0b");
+    }
     if (logEvent && scheduledSlot) {
       const capture = getSignalCaptureReadiness(scheduledSlot);
       renderSignalDataNeeded(scheduledSlot, { ...capture, ready: false,
@@ -8195,8 +8263,9 @@ function initSignalEngine() {
   document.getElementById("sigNextTime").textContent = getNextSignalTime();
   updateSignalCaptureStatus();
   updateSignalRetentionStatus();
-  // Signal refresh and open-position tracking are scheduled by startIntervals()
-  // so they pause outside market hours and when the tab is hidden.
+  // Open-position tracking is scheduled by startIntervals(). The independent
+  // signal scheduler below owns scheduled signal evaluation and checks its own
+  // market-hours and tab-visibility gates.
   setInterval(tlogExpireSignals, 60000);
   setTimeout(() => { if (canRunSignalEngine()) fastQuoteTick(); }, 15000);
 
@@ -8208,16 +8277,9 @@ function initSignalEngine() {
     if (!canRunSignalEngine()) renderSignalPaused();
     else if (!isSignalTime()) renderSignalIdle();
   }
-  setTimeout(() => {
-    if (!canRunSignalEngine()) { renderSignalPaused(); return; }
-    if (isSignalTime()) {
-      // First load inside a scheduled slot with no cached signal: this is a
-      // real scheduled signal, so it may log normally.
-      runSignalEngine(false, true);
-    } else if (!currentSignal) {
-      renderSignalIdle();
-    }
-  }, 12000);
+  // The independent scheduler below handles initial and subsequent checks.
+  // Do not launch a second one-off runner here, which could race its first tick.
+  if (!currentSignal && !currentSignalSlot()) renderSignalIdle();
 }
 
 /* ─── DATA MODE MANAGER ─── */
@@ -8312,9 +8374,9 @@ function startIntervals() {
   intervals.fii     = setInterval(trackedLoadFIIDII,       fiiMs);
   intervals.ann     = setInterval(trackedLoadAnnouncements, annMs);
   intervals.news    = setInterval(loadAllNews,             newsMs);
-  intervals.signal  = setInterval(() => runSignalEngine(false, true), 15000);
-  // Fast path: tiny quote refresh + open-position tracking. The scheduled
-  // signal evaluator checks every 15s and runs only inside a due slot.
+  // The scheduled signal evaluator has its own timer at boot. It is not
+  // cleared/restarted with the wider dashboard refresh interval group.
+  // Fast path: tiny quote refresh + open-position tracking.
   intervals.track   = setInterval(fastQuoteTick, 15000);
   intervals.reversal = setInterval(reversalGuardTick, 5 * 60 * 1000);
   intervals.chart   = setInterval(() => loadNiftyChart(niftyChartRange), 5 * 60 * 1000);
@@ -8982,6 +9044,12 @@ window.addEventListener("storage", (e) => {
 applyTrafficSchedule("boot");
 trafficTick();
 
+// Dedicated signal scheduler: remains independent of general dashboard data
+// refreshes. It is gated by market day, session, visibility and slot validity.
+if (window._signalSchedulerInterval) clearInterval(window._signalSchedulerInterval);
+window._signalSchedulerInterval = setInterval(signalSchedulerTick, 15000);
+signalSchedulerTick();
+
 setInterval(updateClock, 1000);
 setInterval(updateSignalRetentionStatus, 1000);
 setInterval(updateSignalCaptureStatus, 30000);
@@ -8991,11 +9059,15 @@ document.addEventListener("pointerdown", handleFirstUserInteraction, { passive: 
 document.addEventListener("keydown", handleFirstUserInteraction);
 document.addEventListener("visibilitychange", () => {
   applyTrafficSchedule("visibility");
-  if (!document.hidden) trafficTick();
+  if (!document.hidden) {
+    trafficTick();
+    signalSchedulerTick();
+  }
 });
 window.addEventListener("focus", () => {
   applyTrafficSchedule("focus");
   trafficTick();
+  signalSchedulerTick();
 });
 setupDailyReset();
 </script>

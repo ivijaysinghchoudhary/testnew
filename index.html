@@ -1,24 +1,28 @@
 <!DOCTYPE html>
 <!--
-  NSE Market Dashboard — updated build (20-Oct-2026)
+  NSE Market Dashboard — audited build (29-Nov-2026)
   ─────────────────────────────────────────────────────────────────────
   • Expiry logic: NIFTY weekly = Tuesday, monthly = last Tuesday,
     if the Tuesday is an NSE holiday expiry moves to the PREVIOUS trading day.
   • NIFTY lot size = 65 (NSE/FAOP/70616, effective after 30-Dec-2025).
   • F&O session close 15:40 until 04-Dec-2026, 15:45 from 07-Dec-2026;
     expiring index contracts stop at 15:30.
-  • NSE_HOLIDAYS in the script must be refreshed every January.
-  • No secrets in this file. GitHub sync is optional and opt-in: the token
-    lives only in this browser's localStorage (🔑 Sync button).
+  • NSE_HOLIDAYS must be refreshed when NSE publishes its next annual calendar.
+    The signal engine blocks expiries beyond the verified holiday-calendar horizon.
+  • No secrets in this file. GitHub sync is optional and opt-in. A fine-grained
+    token is kept in sessionStorage (still accessible to scripts running on this origin).
   • Trend filter: CE only above VWAP or prior-day high; PE only below VWAP
     or prior-day low. VWAP is Nifty price weighted by NIFTYBEES volume
     (Yahoo publishes no intraday volume for ^NSEI).
   • Volume confirmation now compares like with like: today's cumulative
     volume vs the same clock time on the last 20 sessions (no more
     partial-day vs full-day comparison).
-  • Setup-quality score (0–10) uses only independent inputs — trend 4,
-    DTE 2, R:R 2, event risk 2 — never a re-weighting of the signal score.
-    It is a setup grade, not a win probability.
+  • Setup-quality score (0–10) uses independent inputs — trend 4, DTE 2,
+    R:R 2, event risk 2. A grade is not a win probability or automatic size.
+  • Entry requires a fresh option quote, validated ATM CE/PE expected move,
+    a current directional re-check, grade B or better, and directional R:R ≥1.
+  • Trade-journal exits are clearly tagged as simulated quote marks, accepted
+    quote marks, or user-entered prices; the page never sends broker orders.
   • Data schedule: auto-poll only 09:00–15:50 IST on trading days, one final
     refresh after 15:40, one FII/DII fetch at 19:00 (+20:00 retry), hidden tab
     paused, weekends/holidays off, no polling before 09:00 until interaction.
@@ -1504,7 +1508,8 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
   <div class="signal-header">
     <div>
       <div class="signal-title">📊 Option Buy Signal — Nifty 50</div>
-      <div style="font-size:0.68rem;color:var(--muted);margin-top:3px">Based on IVR · VIX Regime · A/D Breadth · Gap · Momentum · S/R Context</div>
+      <div style="font-size:0.68rem;color:var(--muted);margin-top:3px">Based on VIX Regime · VIX Historical Percentile · A/D Breadth · Gap · Momentum · S/R Context</div>
+      <div style="font-size:0.61rem;color:var(--muted2);margin-top:3px">Advisory/paper-tracking only. No broker orders or automatic stop-loss/target execution are sent.</div>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <div class="signal-expiry" id="sigExpiryLabel" title="NSE NIFTY weekly expiry: Tuesday. If Tuesday is a holiday, expiry moves to the previous trading day. Monthly contracts expire on the last Tuesday. NIFTY lot size: 65.">Expiry: —</div>
@@ -1560,13 +1565,13 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
           </div>
           <div class="prob-breakdown" id="probBreakdown"></div>
           <div class="prob-guide">
-            <span style="background:rgba(34,197,94,0.12);color:#22c55e">A/A+ → normal size</span>
-            <span style="background:rgba(132,204,22,0.12);color:#84cc16">B → half size</span>
+            <span style="background:rgba(34,197,94,0.12);color:#22c55e">A/A+ → candidate (manual sizing)</span>
+            <span style="background:rgba(132,204,22,0.12);color:#84cc16">B → reduced-size candidate (manual sizing)</span>
             <span style="background:rgba(245,158,11,0.12);color:#f59e0b">C/D → paper only</span>
             <span style="background:rgba(239,68,68,0.12);color:#ef4444">SKIP → no trade</span>
           </div>
           <div class="grade-policy">
-            <strong>Grade policy:</strong> A/A+ normal size · B half size · C/D paper only · SKIP no trade — <strong>and that's a successful outcome.</strong>
+            <strong>Grade policy:</strong> A/A+ and B are candidates only; size must be decided manually · C/D paper only · SKIP no trade — <strong>and that's a successful outcome.</strong>
           </div>
           <div style="font-size:0.6rem;color:var(--muted);margin-top:4px">Trend 4 · DTE 2 · R:R 2 · Event 2 — independent of the signal score</div>
         </div>
@@ -1630,7 +1635,7 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
         <div class="data-row"><span class="label">Gap %</span><span class="val" id="si-gap">—</span></div>
         <div class="data-row"><span class="label">India VIX</span><span class="val" id="si-vix">—</span></div>
         <div class="data-row"><span class="label">VIX Percentile</span><span class="val" id="si-vixpct">—</span></div>
-        <div class="data-row"><span class="label">IV Rank (IVR)</span><span class="val" id="si-smr">—</span></div>
+        <div class="data-row"><span class="label">VIX 52W Range Position</span><span class="val" id="si-smr">—</span></div>
         <div class="data-row"><span class="label">PCR <small style="color:var(--muted)">(NSE OI)</small></span><span class="val" id="si-pcr">—</span></div>
         <div class="data-row"><span class="label">A/D Ratio</span><span class="val" id="si-ad">—</span></div>
         <div class="data-row"><span class="label">Breadth</span><span class="val" id="si-breadth">—</span></div>
@@ -1665,9 +1670,11 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
   </div>
 
   <!-- Next signal countdown -->
-  <div class="signal-next">
+  <div class="signal-next" style="flex-wrap:wrap">
     <span>Next signal check: <strong id="sigNextTime">—</strong></span>
-    <span style="color:var(--muted)">Signals fire at: 10:30 · 11:15 · 12:00 · 12:30 · 13:30 · 14:30 IST</span>
+    <span id="signalCaptureStatus" style="color:var(--muted2)">Data capture: waiting for the first fresh NSE quote</span>
+    <span id="signalRetentionStatus" style="color:var(--muted2)">Signal display: retained for 10 min after generation</span>
+    <span style="color:var(--muted)">Slots: 10:30 · 11:15 · 12:00 · 12:30 · 13:30 · 14:30 IST · first slot needs 60m capture; later slots need 30m</span>
   </div>
 
 </div>
@@ -1821,6 +1828,9 @@ const OPTION_QUOTE_URL = NSE_WORKER_URL ? NSE_WORKER_URL.replace(/\/+$/, "") + "
 // ⚠ NSE_HOLIDAYS below must be refreshed every January from the NSE holiday list.
 const NIFTY_LOT_SIZE = 65;
 const NSE_FO_CLOSE_1540_UNTIL = "2026-12-04";
+// NSE's 2027 trading-holiday circular was not available as of 29-Nov-2026.
+// Update this date and NSE_HOLIDAYS when the official circular is published.
+const NSE_HOLIDAY_CALENDAR_THROUGH = "2026-12-31";
 const NSE_HOLIDAYS = new Set([
   "2026-01-15","2026-01-26","2026-03-03","2026-03-26","2026-03-31",
   "2026-04-03","2026-04-14","2026-05-01","2026-05-28","2026-06-26",
@@ -1907,7 +1917,9 @@ function getTargetExpiry() {
     isExpiryDay: todayIsExp,
     isMonthly,
     currentExpiryStr: displayDateStr(current),
-    targetDate: target
+    targetDate: target,
+    calendarComplete: dateKey(target) <= NSE_HOLIDAY_CALENDAR_THROUGH,
+    calendarThrough: NSE_HOLIDAY_CALENDAR_THROUGH
   };
 }
 
@@ -1915,17 +1927,19 @@ function getTargetExpiry() {
 function getMarketSession() {
   const now = istNow();
   const key = dateKey(now.date);
+  const calendarUnverified = key > NSE_HOLIDAY_CALENDAR_THROUGH;
   const isHoliday = !isTradingDayDate(now.date);
   const foClose = key <= NSE_FO_CLOSE_1540_UNTIL ? 940 : 945;
   const expiryToday = dateKey(expiryDateForWeek(now.date)) === key;
   let status, cls;
-  if (isHoliday)              { status = "● MARKET CLOSED"; cls = "status-closed"; }
+  if (calendarUnverified)     { status = "⚠ NSE CALENDAR UNVERIFIED"; cls = "status-pre"; }
+  else if (isHoliday)         { status = "● MARKET CLOSED"; cls = "status-closed"; }
   else if (now.mins < 540)    { status = "● MARKET CLOSED"; cls = "status-closed"; }
   else if (now.mins < 555)    { status = "● PRE-OPEN";      cls = "status-pre"; }
   else if (now.mins <= 930)   { status = "● MARKET OPEN";   cls = "status-open"; }
   else if (now.mins <= foClose){ status = "● F&O ONLY";     cls = "status-pre"; }
   else                        { status = "● MARKET CLOSED"; cls = "status-closed"; }
-  return { ...now, status, cls, isHoliday, foClose, expiryToday, isTradingDay: !isHoliday };
+  return { ...now, status, cls, isHoliday: isHoliday || calendarUnverified, calendarUnverified, foClose, expiryToday, isTradingDay: !isHoliday && !calendarUnverified };
 }
 
 /* ─── TRAFFIC SCHEDULE ─────────────────────────────────────────────────
@@ -2479,6 +2493,7 @@ async function fetchNifty() {
       price = q.price; prevClose = q.prevClose;
     }
     if (!(price > 0)) return;
+    if (row && _allIndicesTimestamp) recordSignalCaptureSample(price, _allIndicesTimestamp);
 
     // Always recompute change from last - prevClose (NSE's sign can be inconsistent)
     const change = price - prevClose;
@@ -2651,7 +2666,7 @@ function renderTickerPage() {
   grid.innerHTML = slice.map(s => {
     const color = s.chg >= 0 ? "#22c55e" : "#ef4444";
     return `<div class="ticker-cell">
-      <div class="tc-name">${s.name}</div>
+      <div class="tc-name">${escHtml(s.name)}</div>
       <div class="tc-price" style="color:var(--text)">₹${s.price}</div>
       <div class="tc-chg" style="color:${color}">${s.chg >= 0 ? "▲" : "▼"} ${Math.abs(s.chgPct)}%</div>
     </div>`;
@@ -2867,7 +2882,24 @@ const GH_TOKEN_KEY = "marketDashboard.githubToken";
 const LS_PCR_KEY   = "marketDashboard.pcrData";
 
 function getGHToken() {
-  try { return localStorage.getItem(GH_TOKEN_KEY) || ""; } catch { return ""; }
+  try {
+    const sessionToken = sessionStorage.getItem(GH_TOKEN_KEY);
+    if (sessionToken) {
+      // Also clean up any persistent copy left behind by an older build.
+      try { localStorage.removeItem(GH_TOKEN_KEY); } catch {}
+      return sessionToken;
+    }
+    // One-time migration from older builds. Remove the persistent copy after
+    // the session-scoped copy has been written successfully.
+    const legacyToken = localStorage.getItem(GH_TOKEN_KEY) || "";
+    if (!legacyToken) return "";
+    sessionStorage.setItem(GH_TOKEN_KEY, legacyToken);
+    localStorage.removeItem(GH_TOKEN_KEY);
+    return legacyToken;
+  } catch {
+    // Fail closed: do not fall back to persistent localStorage storage.
+    return "";
+  }
 }
 function ghHeaders(extra = {}) {
   const t = getGHToken();
@@ -2895,7 +2927,9 @@ function configureGHToken() {
       <div style="font-size:0.74rem;color:var(--muted2);line-height:1.6;margin-bottom:12px">
         Use a <strong>fine-grained token</strong> with <strong>Contents: Read and write</strong> on
         <code style="color:var(--accent)">${GH_USER}/${GH_REPO}</code> only.
-        It is stored in this browser's localStorage — never written into the HTML file.
+        It is kept in this tab session's sessionStorage and removed when the browser session ends.
+        This is not a secure vault: scripts running on this site can still access it. Use a
+        fine-grained, repository-only token and revoke it when no longer needed.
       </div>
       <input id="ghTokenInput" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_…"
         style="width:100%;box-sizing:border-box;background:var(--surface2);border:1px solid var(--border2);color:var(--text);padding:9px 11px;border-radius:7px;font-size:0.8rem;font-family:ui-monospace,Consolas,monospace">
@@ -2917,6 +2951,7 @@ function configureGHToken() {
   wrap.addEventListener("keydown", e => { if (e.key === "Escape") close(); });
   wrap.querySelector('[data-act="cancel"]').onclick = close;
   wrap.querySelector('[data-act="remove"]').onclick = () => {
+    try { sessionStorage.removeItem(GH_TOKEN_KEY); } catch {}
     try { localStorage.removeItem(GH_TOKEN_KEY); } catch {}
     close();
     setSyncStatus("GitHub sync off — saving locally in this browser", "#f59e0b");
@@ -2926,9 +2961,10 @@ function configureGHToken() {
     if (!v) { note("Paste a token first, or press Remove.", "#f59e0b"); return; }
     if (v.includes("••")) { note("That is the masked placeholder — paste the real token.", "#f59e0b"); return; }
     try {
-      localStorage.setItem(GH_TOKEN_KEY, v);
+      sessionStorage.setItem(GH_TOKEN_KEY, v);
+      try { localStorage.removeItem(GH_TOKEN_KEY); } catch {}
     } catch {
-      note("localStorage is unavailable in this browser.", "#ef4444");
+      note("sessionStorage is unavailable. GitHub sync cannot be enabled in this browser session.", "#ef4444");
       return;
     }
     close();
@@ -3076,7 +3112,7 @@ async function ghLoadPCRHistory() {
   }
 }
 
-function updatePCRChart(pcr, label) {
+function updatePCRChart(pcr, label, recordRealPcr = true) {
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
   const timeStr = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
   const smrVal = pcrToSMR(pcr);
@@ -3095,7 +3131,7 @@ function updatePCRChart(pcr, label) {
     gapOk = diff >= 10;
   }
 
-  if (inSession && gapOk && !pcrHistory.labels.includes(timeStr)) {
+  if (recordRealPcr && inSession && gapOk && !pcrHistory.labels.includes(timeStr)) {
     pcrHistory.labels.push(timeStr);
     pcrHistory.values.push(pcr);
     pcrHistory.smr.push(smrVal);
@@ -3123,6 +3159,29 @@ function updatePCRChart(pcr, label) {
 }
 
 /* ─── PCR (PUT/CALL RATIO) — NSE option chain ─── */
+let pcrSignalState = { value: null, isReal: false, fetchedAt: 0, expiry: "", timestamp: "" };
+
+// PCR may influence the score only when it is a real NSE OI calculation for
+// the exact expiry currently under consideration. Missing expiry identity,
+// stale chain timestamps or proxy values are excluded rather than guessed.
+function isFreshPcrForExpiry(state, expiry, now = Date.now()) {
+  if (!state?.isReal || !expiry?.apiDate || state.expiry !== expiry.apiDate) return false;
+  const value = Number(state.value);
+  const fetchedAt = Number(state.fetchedAt);
+  const ts = parseNseTimestamp(state.timestamp);
+  if (!(Number.isFinite(value) && value > 0 && Number.isFinite(fetchedAt))) return false;
+  if (now - fetchedAt < 0 || now - fetchedAt > 20 * 60 * 1000) return false;
+  if (!ts) return false;
+  const quoteAge = now - ts.getTime();
+  return quoteAge >= -30000 && quoteAge <= 20 * 60 * 1000 && nseQuoteIsToday(state.timestamp);
+}
+
+function positiveFiniteSeries(values) {
+  return (Array.isArray(values) ? values : [])
+    .filter(v => v != null && v !== "" && Number.isFinite(Number(v)) && Number(v) > 0)
+    .map(Number);
+}
+
 let _ocCache = { key: "", ts: 0, data: null, promise: null, meta: null };
 async function getOptionChain(apiDate, maxAgeMs = 45000) {
   if (_ocCache.key === apiDate && _ocCache.data && Date.now() - _ocCache.ts < maxAgeMs) return _ocCache.data;
@@ -3173,10 +3232,14 @@ async function loadPCR() {
       vix = q?.price || 15;
     }
 
-    // Fallback: VIX-derived PCR proxy (clearly labelled)
+    // Fallback: VIX-derived PCR proxy is display-only. It must never be
+    // passed to the directional signal score as if it were NSE open interest.
     if (!isRealPCR) {
       pcrNum = parseFloat(Math.max(0.6, Math.min(1.5, (1.0 + (20 - vix) / 40))).toFixed(2));
     }
+    pcrSignalState = isRealPCR
+      ? { value: pcrNum, isReal: true, fetchedAt: Date.now(), expiry: expiry.apiDate, timestamp: _ocCache.meta?.timestamp || "" }
+      : { value: null, isReal: false, fetchedAt: Date.now(), expiry: expiry.apiDate, timestamp: "" };
 
     const smr = pcrToSMR(pcrNum);
     if (pcrNum < 0.75)      { label = "Extreme Greed (Bearish)";  color = "#ef4444"; }
@@ -3207,8 +3270,8 @@ async function loadPCR() {
       <div class="data-row"><span class="label">SMR Score</span><span class="val" style="color:${smrCol};font-weight:700">${smr} / 100</span></div>
       <div class="data-row"><span class="label">Source</span><span class="val">${sourceTag}</span></div>`;
 
-    updatePCRChart(pcrNum, label);
-    await updateFearGreed(vix, pcrNum);
+    updatePCRChart(pcrNum, label, isRealPCR);
+    await updateFearGreed(vix, pcrNum, isRealPCR);
 
     const pcrTs = document.getElementById("pcrLastUpdated");
     if (pcrTs) {
@@ -3216,7 +3279,11 @@ async function loadPCR() {
       pcrTs.textContent = "Updated: " + now.toLocaleTimeString("en-IN",{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:true});
       pcrTs.style.color = "#22c55e";
     }
-  } catch { document.getElementById("pcrValue").textContent = "N/A"; }
+  } catch {
+    pcrSignalState = { value: null, isReal: false, fetchedAt: Date.now(), expiry: "", timestamp: "" };
+    const valueEl = document.getElementById("pcrValue");
+    if (valueEl) valueEl.textContent = "N/A";
+  }
 }
 
 
@@ -3238,11 +3305,14 @@ async function fetchNifty52wHigh() {
   return null;
 }
 
-async function updateFearGreed(vix, pcr) {
+async function updateFearGreed(vix, pcr, pcrIsReal = false) {
   // VIX score: 30+ = extreme fear (100), 10 = extreme greed (0)
   const vixScore = Math.min(100, Math.max(0, (vix - 10) / 20 * 100));
-  // PCR score: 1.5 = extreme fear (100), 0.5 = extreme greed (0)
-  const pcrScore = Math.min(100, Math.max(0, (pcr - 0.5) / 1.0 * 100));
+  // A missing option-chain PCR contributes neutral 50. Reusing the VIX-derived
+  // proxy here would double-count VIX as two supposedly independent inputs.
+  const pcrScore = pcrIsReal
+    ? Math.min(100, Math.max(0, (pcr - 0.5) / 1.0 * 100))
+    : 50;
   // Momentum: distance from 52w high → near high = greed (low score), far = fear (high score)
   let momScore = 50;
   try {
@@ -3279,6 +3349,7 @@ async function updateFearGreed(vix, pcr) {
   document.getElementById("fgBarVix").style.background = color;
   document.getElementById("fgBarPcr").style.width = pcrScore + "%";
   document.getElementById("fgBarPcr").style.background = color;
+  document.getElementById("fgBarPcr").title = pcrIsReal ? `NSE option-chain PCR contribution: ${pcr.toFixed(2)}` : "NSE option-chain PCR unavailable; neutral contribution used";
   document.getElementById("fgBarMom").style.width = momScore + "%";
   document.getElementById("fgBarMom").style.background = momScore > 60 ? "#22c55e" : momScore > 30 ? "#f59e0b" : "#ef4444";
 }
@@ -3310,6 +3381,7 @@ const nifty100 = [
 ];
 
 /* ─── ADVANCE/DECLINE — NIFTY 100 via NSE allIndices (1 request) ─── */
+let advanceDeclineState = { ready: false, breadthPct: null, adRatio: null, fetchedAt: 0, source: "none", signalEligible: false };
 async function loadAdvanceDecline() {
   document.getElementById("adBreadth").innerHTML = `<span style="color:var(--muted)">Loading...</span>`;
   try {
@@ -3323,6 +3395,13 @@ async function loadAdvanceDecline() {
     if (!total) throw new Error("no breadth data");
     const ratio = dec > 0 ? (adv / dec).toFixed(2) : "∞";
     const breadthPct = Math.round(adv / total * 100);
+    const idxTs = parseNseTimestamp(_allIndicesTimestamp);
+    const idxAge = idxTs ? Date.now() - idxTs.getTime() : Infinity;
+    advanceDeclineState = {
+      ready: Number.isFinite(breadthPct) && total >= 50 && idxTs && nseQuoteIsToday(_allIndicesTimestamp) && idxAge >= -30000 && idxAge <= 3 * 60000,
+      breadthPct, adRatio: ratio, fetchedAt: Date.now(), source: "NSE NIFTY 100",
+      signalEligible: Number.isFinite(breadthPct) && total >= 50 && !!idxTs && nseQuoteIsToday(_allIndicesTimestamp) && idxAge >= -30000 && idxAge <= 3 * 60000
+    };
 
     const breadthColor = breadthPct>60?"#22c55e":breadthPct<40?"#ef4444":"#f59e0b";
     document.getElementById("adAdv").textContent = adv;
@@ -3348,13 +3427,16 @@ async function loadAdvanceDecline() {
       const total = adv+dec+unch || 1;
       const ratio = dec > 0 ? (adv/dec).toFixed(2) : "∞";
       const breadthPct = Math.round(adv/total*100);
+      advanceDeclineState = { ready: true, breadthPct, adRatio: ratio, fetchedAt: Date.now(), source: "NIFTY 50 fallback", signalEligible: false };
       document.getElementById("adAdv").textContent = adv;
       document.getElementById("adDec").textContent = dec;
       document.getElementById("adUnch").textContent = unch;
       document.getElementById("adTotal").textContent = `${total} / 50`;
       document.getElementById("adRatio").textContent = ratio;
       document.getElementById("adBreadth").innerHTML = `<span style="color:#f59e0b">${breadthPct}% bullish (Nifty 50)</span>`;
-    } catch {}
+    } catch {
+      advanceDeclineState = { ready: false, breadthPct: null, adRatio: null, fetchedAt: Date.now(), source: "unavailable", signalEligible: false };
+    }
   }
 }
 
@@ -3372,7 +3454,7 @@ async function load52Week() {
       const fromHigh = ((current - high52) / high52 * 100).toFixed(1);
       const fromLow  = ((current - low52)  / low52  * 100).toFixed(1);
       return `<tr>
-        <td style="font-weight:600;color:var(--text)">${s.symbol}</td>
+        <td style="font-weight:600;color:var(--text)">${escHtml(s.symbol)}</td>
         <td style="color:var(--text)">₹${current.toFixed(1)}</td>
         <td style="color:var(--red)">₹${low52.toFixed(1)}</td>
         <td class="w52-bar-cell">
@@ -3399,6 +3481,19 @@ function escHtml(s) {
       amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", "#39": "'"
     }[e.toLowerCase()] ?? m))
     .replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function safeHttpUrl(value) {
+  try {
+    const u = new URL(String(value || ""), location.href);
+    return (u.protocol === "https:" || u.protocol === "http:") ? u.href : "";
+  } catch { return ""; }
+}
+function safeHref(value) {
+  const url = safeHttpUrl(value);
+  return url ? escHtml(url) : "#";
+}
+function safeText(value, max = 300) {
+  return String(value ?? "").slice(0, max);
 }
 function rssDate(d) {
   const t = new Date(d);
@@ -3591,7 +3686,7 @@ async function loadAnnouncements() {
     .slice(0, 4);
   rbiEl.innerHTML = policyCard + rbiItems.map(item => `<div class="ann-item">
         <div><span class="ann-badge badge-rbi">POLICY</span></div>
-        <div class="ann-title"><a href="${escHtml(item.link)}" target="_blank" rel="noopener" style="color:var(--text);text-decoration:none">${escHtml(item.title)}</a></div>
+        <div class="ann-title"><a href="${safeHref(item.link)}" target="_blank" rel="noopener" style="color:var(--text);text-decoration:none">${escHtml(item.title)}</a></div>
         <div class="ann-date">${escHtml(rssDate(item.pubDate))}</div>
       </div>`).join("");
 
@@ -3603,7 +3698,7 @@ async function loadAnnouncements() {
   nseEl.innerHTML = resItems.length
     ? resItems.map(item => `<div class="ann-item">
         <div><span class="ann-badge badge-result">${resBadge}</span></div>
-        <div class="ann-title"><a href="${escHtml(item.link)}" target="_blank" rel="noopener" style="color:var(--text);text-decoration:none">${escHtml(item.title)}</a></div>
+        <div class="ann-title"><a href="${safeHref(item.link)}" target="_blank" rel="noopener" style="color:var(--text);text-decoration:none">${escHtml(item.title)}</a></div>
         <div class="ann-date">${escHtml(rssDate(item.pubDate))}</div>
       </div>`).join("")
     : `<div style="color:var(--muted);font-size:0.8rem;line-height:1.6">Results feed unavailable right now.<br>
@@ -3617,12 +3712,12 @@ async function fetchRSS(url, id) {
   const items = await rssItems([url]);
   box.innerHTML = items.length
     ? items.slice(0, 10).map(n => `<div class="news-item">
-        <a href="${escHtml(n.link)}" target="_blank" rel="noopener">${escHtml(n.title)}</a>
+        <a href="${safeHref(n.link)}" target="_blank" rel="noopener">${escHtml(n.title)}</a>
         <div class="news-date">${escHtml(rssDate(n.pubDate))}</div>
       </div>`).join("")
     : `<div style="color:var(--muted);font-size:0.78rem;line-height:1.6">
         Feed unavailable right now — bundle, direct and proxy fetches all failed.<br>
-        <a href="${escHtml(url)}" target="_blank" rel="noopener" style="color:var(--accent)">Open source ↗</a>
+        <a href="${safeHref(url)}" target="_blank" rel="noopener" style="color:var(--accent)">Open source ↗</a>
         <div style="font-size:0.62rem;color:var(--muted);margin-top:4px">Retries automatically with the next refresh</div>
       </div>`;
 }
@@ -3794,7 +3889,7 @@ function renderFIITable(tbodyId, rows, emptyMsg = "No data available") {
     const dNet = r.diiBuy - r.diiSell;
     const fn = fmtCr(fNet), dn = fmtCr(dNet);
     html += `<tr>
-      <td>${r.date}</td>
+      <td>${escHtml(r.date)}</td>
       <td style="color:var(--green)">₹${Math.round(r.fiiBuy).toLocaleString("en-IN")}</td>
       <td style="color:var(--red)">₹${Math.round(r.fiiSell).toLocaleString("en-IN")}</td>
       <td class="${fNet >= 0 ? "fiidii-net-pos" : "fiidii-net-neg"}">${fn.str}</td>
@@ -4111,6 +4206,194 @@ let lastSignalTime = (() => { try { return localStorage.getItem("marketDashboard
 const SIGNAL_STATE_LS_KEY = "marketDashboard.signalState.v1";
 const SIGNAL_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
+// A scheduled slot is retried briefly so a normal timer/network delay does not
+// cause it to be missed. The signal itself is still generated only once.
+const SIGNAL_SLOT_GRACE_MIN = 5;
+const SIGNAL_DISPLAY_HOLD_MIN = 10; // display pin, separate from 15m entry validity
+
+// Capture is tab-session specific. sessionStorage survives a refresh in the
+// same tab, but a newly opened tab must collect its own live session data.
+const SIGNAL_CAPTURE_KEY = "marketDashboard.signalCapture.v2";
+const SIGNAL_CAPTURE_MAX_GAP_MS = 3 * 60 * 1000;
+const SIGNAL_CAPTURE_SAMPLE_EVERY_MS = 45 * 1000;
+const SIGNAL_CAPTURE_FIRST_SLOT_MIN_MS = 60 * 60 * 1000; // 10:30 requires 60m observed capture
+const SIGNAL_CAPTURE_LATER_SLOT_MIN_MS = 30 * 60 * 1000; // later slots require 30m rolling capture
+const SIGNAL_CAPTURE_FIRST_MIN_SAMPLES = 20;
+const SIGNAL_CAPTURE_LATER_MIN_SAMPLES = 10;
+let signalEngineBusy = false;
+
+function loadSignalCaptureState() {
+  try {
+    const raw = sessionStorage.getItem(SIGNAL_CAPTURE_KEY);
+    if (!raw) return null;
+    const st = JSON.parse(raw);
+    if (st?.version !== 2 || st.date !== todayIST() ||
+        !Number.isFinite(+st.startedAt) || !Number.isFinite(+st.lastObservedAt) ||
+        !Array.isArray(st.samples)) return null;
+    return {
+      version: 2, date: st.date,
+      startedAt: +st.startedAt,
+      lastObservedAt: +st.lastObservedAt,
+      lastSampleAt: Number.isFinite(+st.lastSampleAt) ? +st.lastSampleAt : 0,
+      lastQuoteTimestampMs: Number.isFinite(+st.lastQuoteTimestampMs) ? +st.lastQuoteTimestampMs : 0,
+      samples: st.samples.filter(Number.isFinite).slice(-240),
+    };
+  } catch { return null; }
+}
+
+function saveSignalCaptureState(st) {
+  try { sessionStorage.setItem(SIGNAL_CAPTURE_KEY, JSON.stringify(st)); } catch {}
+}
+
+function recordSignalCaptureSample(price, nseTimestamp) {
+  const session = getMarketSession();
+  if (!session.isTradingDay || session.mins < 555 || session.mins > 930 || !(price > 0)) return;
+
+  // Count only a fresh, same-day NSE quote. Cached close/Yahoo fallback values
+  // must not start or extend the observed-data window.
+  const quoteDate = parseNseTimestamp(nseTimestamp);
+  const now = Date.now();
+  const quoteAge = quoteDate ? now - quoteDate.getTime() : Infinity;
+  if (!quoteDate || !nseQuoteIsToday(nseTimestamp) || quoteAge < -30000 || quoteAge > SIGNAL_CAPTURE_MAX_GAP_MS) return;
+
+  const quoteTimestampMs = quoteDate.getTime();
+  let st = loadSignalCaptureState();
+  if (!st || now - st.lastObservedAt > SIGNAL_CAPTURE_MAX_GAP_MS) {
+    st = { version: 2, date: todayIST(), startedAt: now, lastObservedAt: now,
+      lastSampleAt: now, lastQuoteTimestampMs: quoteTimestampMs, samples: [now] };
+  } else {
+    // Do not count repeated Worker/browser cache responses as observations.
+    // The NSE timestamp itself must advance before this tab earns capture time.
+    if (quoteTimestampMs <= (st.lastQuoteTimestampMs || 0)) return;
+    st.lastObservedAt = now;
+    st.lastQuoteTimestampMs = quoteTimestampMs;
+    if (now - st.lastSampleAt >= SIGNAL_CAPTURE_SAMPLE_EVERY_MS) {
+      st.samples.push(now);
+      st.lastSampleAt = now;
+    }
+    st.samples = st.samples.filter(t => now - t <= 2 * 60 * 60 * 1000).slice(-240);
+  }
+  saveSignalCaptureState(st);
+  updateSignalCaptureStatus();
+}
+
+function getSignalCaptureReadiness(slotKey) {
+  const slotTime = String(slotKey || "").split("|")[1] || "";
+  const firstSlot = slotTime === "10:30";
+  const requiredMs = firstSlot ? SIGNAL_CAPTURE_FIRST_SLOT_MIN_MS : SIGNAL_CAPTURE_LATER_SLOT_MIN_MS;
+  const minSamples = firstSlot ? SIGNAL_CAPTURE_FIRST_MIN_SAMPLES : SIGNAL_CAPTURE_LATER_MIN_SAMPLES;
+  const st = loadSignalCaptureState();
+  const now = Date.now();
+  if (!st) {
+    return { ready: false, requiredMs, elapsedMs: 0, samples: 0, minSamples,
+      reason: "More data needed: waiting for a fresh, same-day NSE quote before page capture can begin." };
+  }
+  const gap = now - st.lastObservedAt;
+  if (gap > SIGNAL_CAPTURE_MAX_GAP_MS || gap < 0) {
+    return { ready: false, requiredMs, elapsedMs: Math.max(0, now - st.startedAt), samples: 0, minSamples,
+      reason: `More data needed: live NSE capture paused for ${Math.max(1, Math.round(gap / 60000))} min. Capture will restart when fresh quotes resume.` };
+  }
+  const elapsedMs = Math.max(0, now - st.startedAt);
+  const recentSamples = st.samples.filter(t => t >= Math.max(st.startedAt, now - requiredMs) && t <= now).length;
+  const missingMinutes = Math.max(0, Math.ceil((requiredMs - elapsedMs) / 60000));
+  if (elapsedMs < requiredMs) {
+    return { ready: false, requiredMs, elapsedMs, samples: recentSamples, minSamples,
+      reason: `More data needed: page has captured ${Math.floor(elapsedMs / 60000)} of ${Math.round(requiredMs / 60000)} required minutes. Keep this tab open for about ${missingMinutes} more min.` };
+  }
+  if (recentSamples < minSamples) {
+    return { ready: false, requiredMs, elapsedMs, samples: recentSamples, minSamples,
+      reason: `More data needed: ${recentSamples}/${minSamples} live observations collected in the required window. Keep the tab visible while NSE data refreshes.` };
+  }
+  return { ready: true, requiredMs, elapsedMs, samples: recentSamples, minSamples,
+    reason: `Capture ready: ${Math.floor(elapsedMs / 60000)} min observed, ${recentSamples} fresh observations.` };
+}
+
+function updateSignalCaptureStatus(readiness = null) {
+  const el = document.getElementById("signalCaptureStatus");
+  const nextEl = document.getElementById("sigNextTime");
+  if (nextEl && !currentSignalSlot()) nextEl.textContent = getNextSignalTime();
+  if (!el) return;
+  const st = loadSignalCaptureState();
+  if (readiness) {
+    el.textContent = readiness.reason;
+    el.style.color = readiness.ready ? "#22c55e" : "#f59e0b";
+    return;
+  }
+  if (!st) {
+    el.textContent = "Data capture: waiting for the first fresh NSE quote";
+    el.style.color = "var(--muted2)";
+    return;
+  }
+  const gap = Date.now() - st.lastObservedAt;
+  if (gap > SIGNAL_CAPTURE_MAX_GAP_MS) {
+    el.textContent = `Data capture paused: last fresh NSE observation ${Math.round(gap / 60000)} min ago; a new window will start on resume`;
+    el.style.color = "#f59e0b";
+    return;
+  }
+  const age = Math.floor((Date.now() - st.startedAt) / 60000);
+  el.textContent = `Data captured in this tab: ${age} min · first slot needs 60 min, later slots need 30 min`;
+  el.style.color = "var(--muted2)";
+}
+
+function updateSignalRetentionStatus() {
+  const el = document.getElementById("signalRetentionStatus");
+  if (!el) return;
+  if (!currentSignal?.generatedAt) {
+    el.textContent = `Signal display: retained for ${SIGNAL_DISPLAY_HOLD_MIN} min after generation`;
+    el.style.color = "var(--muted2)";
+    return;
+  }
+  const until = +currentSignal.displayUntil || (+currentSignal.generatedAt + SIGNAL_DISPLAY_HOLD_MIN * 60000);
+  const remaining = until - Date.now();
+  if (remaining > 0) {
+    el.textContent = `Signal pinned on page for ${Math.ceil(remaining / 60000)} more min`;
+    el.style.color = "#22c55e";
+  } else {
+    el.textContent = "10-min display hold complete · signal remains visible for reference; entry expiry is separate";
+    el.style.color = "var(--muted2)";
+  }
+}
+
+function renderSignalDataNeeded(slotKey, readiness, detail = "") {
+  updateSignalCaptureStatus(readiness);
+  // Do not replace a just-generated signal during its guaranteed display hold.
+  if (currentSignal?.displayUntil && Date.now() < +currentSignal.displayUntil) return;
+
+  const [date, time] = String(slotKey || "").split("|");
+  const banner = document.getElementById("sigWaitBanner");
+  const card = document.getElementById("sigCard");
+  if (card) card.className = "signal-card wait";
+  const dir = document.getElementById("sigDirection");
+  if (dir) { dir.textContent = "⏳ MORE DATA NEEDED"; dir.style.color = "#f59e0b"; }
+  const sub = document.getElementById("sigSubtitle");
+  if (sub) sub.textContent = `${time || "Scheduled"} IST evaluation not generated`;
+  const badge = document.getElementById("sigConfBadge");
+  if (badge) { badge.textContent = "● DATA NEEDED"; badge.className = "sig-confidence conf-medium"; }
+  if (banner) {
+    banner.style.display = "block";
+    banner.textContent = `No ${time || "scheduled"} signal generated. ${readiness?.reason || "More data needed."}${detail ? " " + detail : ""}`;
+  }
+  const strike = document.getElementById("sigStrike");
+  if (strike) strike.textContent = "No signal generated — strategy data capture is incomplete.";
+  ["sigEntryPrice", "sigEntryRange", "sigExitPrice", "sigExitNote", "sigEntryNote", "sigSL", "sigTargetBasis"].forEach(id => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = id === "sigTargetBasis" ? "Targets are not calculated until the required market data is available." : "—";
+  });
+  ["sigT1", "sigT2", "sigT3"].forEach(id => { const node = document.getElementById(id); if (node) node.textContent = "—"; });
+  const validity = document.getElementById("sigEntryValidity");
+  if (validity) validity.textContent = "BLOCKED — more market data required";
+  ["sigEntryInput", "sigConfirmBtn", "sigUseLiveBtn"].forEach(id => { const node = document.getElementById(id); if (node) node.disabled = true; });
+  if (date) document.getElementById("si-time").textContent = `${date} · ${time || "—"} · not generated`;
+  const nextEl = document.getElementById("sigNextTime");
+  if (nextEl && time) {
+    const [h, m] = time.split(":").map(Number);
+    const end = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
+    end.setHours(h, m + SIGNAL_SLOT_GRACE_MIN, 0, 0);
+    const retryUntil = end.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    nextEl.textContent = currentSignalSlot() === slotKey ? `${time} IST · retrying until ${retryUntil}` : getNextSignalTime();
+  }
+}
+
 function getATM(spot) {
   return Math.round(spot / 50) * 50;
 }
@@ -4144,14 +4427,15 @@ function getNextSignalTime() {
   return "10:30 IST tomorrow";
 }
 
-// A signal slot stays valid for 2 minutes so a page loaded at :30:40 still fires.
+// The scheduler checks every 15 seconds and retries each slot for five minutes.
+// Capture requirements below decide whether the page has enough observed data.
 function currentSignalSlot() {
   const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
   const mins = now.getHours() * 60 + now.getMinutes();
   for (const t of SIGNAL_TIMES) {
     const [h, m] = t.split(":").map(Number);
     const sm = h * 60 + m;
-    if (mins >= sm && mins <= sm + 2) return `${todayIST()}|${t}`;
+    if (mins >= sm && mins < sm + SIGNAL_SLOT_GRACE_MIN) return `${todayIST()}|${t}`;
   }
   return null;
 }
@@ -4247,6 +4531,7 @@ function restoreSignalOnLoad() {
   }
   if (!sig.slotKey) sig.slotKey = state.slotKey || lastSignalTime || null;
   if (!sig.generatedAt && state.savedAt) sig.generatedAt = state.savedAt;
+  if (!sig.displayUntil && sig.generatedAt) sig.displayUntil = sig.generatedAt + SIGNAL_DISPLAY_HOLD_MIN * 60000;
   if (!sig.expiresAt && sig.generatedAt) {
     sig.expiresAt = sig.generatedAt + SIGNAL_VALIDITY_MIN * 60000;
   }
@@ -4266,6 +4551,7 @@ function restoreSignalOnLoad() {
     return false;
   }
   if (wasExpired) persistSignalState(sig, inputs);
+  updateSignalRetentionStatus();
   const entry = findSignalLogEntry(sig);
   if (entry) {
     currentSignalTlogId = entry.id;
@@ -4280,76 +4566,60 @@ function restoreSignalOnLoad() {
 }
 
 /* ─── MARKET REGIME CLASSIFIER ─── */
-// 4 regimes based on VIX absolute + IVR + trend
-function classifyRegime(vix, ivRank, vixPercentile, dayChgPct, breadthPct) {
-  // Regime 1: BULL LOW-VOL — ideal for CE buying
-  // Regime 2: BULL HIGH-VOL — choppy bull, selective CE only
-  // Regime 3: BEAR HIGH-VOL — PE on breakdowns, high conviction only
-  // Regime 4: CHOPPY / MEAN-REVERT — avoid directional options
-
-  const lowVol     = vix < 14;
-  const normalVol  = vix >= 14 && vix < 18;
-  const elevVol    = vix >= 18 && vix < 22;
-  const highVol    = vix >= 22;
-  const cheapOpts  = ivRank <= 40;
-  const expOpts    = ivRank > 60;
-  const bullish    = breadthPct >= 55 && dayChgPct >= 0;
-  const bearish    = breadthPct <= 45 && dayChgPct <= 0;
-  const vixNearLow = vixPercentile <= 30;
-  const vixNearHi  = vixPercentile >= 70;
+// 4 regimes based on India VIX level + breadth/momentum context
+function classifyRegime(vix, vixPercentile, dayChgPct, breadthPct) {
+  // India VIX describes broad expected market volatility. It is NOT the
+  // historical IV Rank of the specific option being considered.
+  const lowVol = vix > 0 && vix < 14;
+  const normalVol = vix >= 14 && vix < 18;
+  const elevatedVol = vix >= 18 && vix < 22;
+  const highVol = vix >= 22;
+  const bullish = breadthPct >= 55 && dayChgPct >= 0;
+  const bearish = breadthPct <= 45 && dayChgPct <= 0;
+  const vixNearHigh = vixPercentile != null && Number.isFinite(Number(vixPercentile)) && Number(vixPercentile) >= 80;
 
   let regime, color, bg, advice, sizing;
-
-  if (lowVol && cheapOpts && bullish) {
-    regime  = "🟢 BULL LOW-VOL";
-    color   = "#22c55e";
-    bg      = "rgba(34,197,94,0.07)";
-    advice  = "Ideal for CE buying. Options cheap, trend intact. Full size on score ≥6. OTM viable on score ≥7.";
-    sizing  = "Full Size";
-  } else if ((lowVol || normalVol) && cheapOpts && !bearish) {
-    regime  = "🟢 CALM / TRENDING";
-    color   = "#84cc16";
-    bg      = "rgba(132,204,22,0.07)";
-    advice  = "Good environment. Both CE and PE viable depending on signal. Normal sizing applies.";
-    sizing  = "Normal Size";
-  } else if (elevVol && !expOpts && bullish) {
-    regime  = "🟡 BULL ELEVATED-VOL";
-    color   = "#f59e0b";
-    bg      = "rgba(245,158,11,0.07)";
-    advice  = "Elevated vol in bullish context. CE viable but reduce size. Avoid OTM. Score ≥7 required.";
-    sizing  = "70% Size";
-  } else if (elevVol && !expOpts && bearish) {
-    regime  = "🟠 BEAR ELEVATED-VOL";
-    color   = "#f97316";
-    bg      = "rgba(249,115,22,0.07)";
-    advice  = "Elevated vol in bearish context. PE on confirmed breakdowns only. ATM only. Score ≥7.";
-    sizing  = "60% Size";
-  } else if (highVol && bearish) {
-    regime  = "🔴 HIGH-VOL BREAKDOWN";
-    color   = "#ef4444";
-    bg      = "rgba(239,68,68,0.07)";
-    advice  = "High-vol breakdown regime. PE only on score ≥7. CE signals unreliable — skip or paper trade. Strict SL.";
-    sizing  = "40% Size";
-  } else if (highVol && !bearish) {
-    regime  = "🔴 HIGH-VOL CHOPPY";
-    color   = "#ef4444";
-    bg      = "rgba(239,68,68,0.07)";
-    advice  = "High vol + no clear direction = dangerous for option buyers. Best action: sit out. If trading, ATM only, smallest size, score ≥8.";
-    sizing  = "Sit Out / 25%";
-  } else if (expOpts) {
-    regime  = "🟠 HIGH IVR — MEAN REVERT RISK";
-    color   = "#f97316";
-    bg      = "rgba(249,115,22,0.07)";
-    advice  = "Options expensive (IVR > 60%). Premium will decay fast even if direction correct. Reduce size heavily or wait for IV to cool.";
-    sizing  = "50% Size";
+  if (highVol && bearish) {
+    regime = "🔴 HIGH-VOL BREAKDOWN"; color = "#ef4444"; bg = "rgba(239,68,68,0.07)";
+    advice = "VIX ≥22 with bearish breadth/momentum. PE only after a strong confirmed breakdown; otherwise sit out.";
+    sizing = "PE only · Smallest size";
+  } else if (highVol) {
+    regime = "🔴 HIGH-VOL CHOPPY"; color = "#ef4444"; bg = "rgba(239,68,68,0.07)";
+    advice = "VIX ≥22 without a clear bearish regime. Avoid fresh directional option buys.";
+    sizing = "Sit out";
+  } else if (elevatedVol && bullish) {
+    regime = "🟡 BULL ELEVATED-VOL"; color = "#f59e0b"; bg = "rgba(245,158,11,0.07)";
+    advice = "VIX 18–22 with bullish breadth/momentum. CE only with strong score and confirmed trigger.";
+    sizing = "Reduced size";
+  } else if (elevatedVol && bearish) {
+    regime = "🟠 BEAR ELEVATED-VOL"; color = "#f97316"; bg = "rgba(249,115,22,0.07)";
+    advice = "VIX 18–22 with bearish breadth/momentum. PE only with strong score and confirmed trigger.";
+    sizing = "Reduced size";
+  } else if (elevatedVol) {
+    regime = "🟡 ELEVATED-VOL / MIXED"; color = "#f59e0b"; bg = "rgba(245,158,11,0.07)";
+    advice = "VIX 18–22 with mixed breadth/momentum. Wait for a clear directional setup.";
+    sizing = "Small size / wait";
+  } else if (vixNearHigh) {
+    regime = "🟠 HIGH VIX PERCENTILE"; color = "#f97316"; bg = "rgba(249,115,22,0.07)";
+    advice = "VIX is high versus its one-year distribution. This is a volatility warning, not an option IV Rank.";
+    sizing = "Reduced size";
+  } else if (lowVol && bullish) {
+    regime = "🟢 BULL LOW-VOL"; color = "#22c55e"; bg = "rgba(34,197,94,0.07)";
+    advice = "Calm volatility with bullish breadth/momentum. Normal directional filters still apply.";
+    sizing = "Normal size";
+  } else if ((lowVol || normalVol) && bullish) {
+    regime = "🟢 CALM / BULLISH"; color = "#84cc16"; bg = "rgba(132,204,22,0.07)";
+    advice = "Calm volatility with bullish context. Follow the trend and the five-minute trigger.";
+    sizing = "Normal size";
+  } else if ((lowVol || normalVol) && bearish) {
+    regime = "🔵 CALM / BEARISH"; color = "#60a5fa"; bg = "rgba(96,165,250,0.07)";
+    advice = "Calm volatility with bearish context. PE setups still need trend and volume confirmation.";
+    sizing = "Normal size";
   } else {
-    regime  = "⚪ NEUTRAL";
-    color   = "#94a3b8";
-    bg      = "rgba(148,163,184,0.05)";
-    advice  = "No dominant regime. Apply normal filters and use score as primary guide.";
-    sizing  = "Normal Size";
+    regime = "⚪ NEUTRAL / MIXED"; color = "#94a3b8"; bg = "rgba(148,163,184,0.05)";
+    advice = "No dominant regime. Wait for market breadth, trend and momentum to align.";
+    sizing = "Wait / normal filters";
   }
-
   return { regime, color, bg, advice, sizing };
 }
 
@@ -4377,10 +4647,14 @@ function renderRegime(r) {
 // Computes key levels from Nifty's 1-month daily OHLC + round numbers
 let cachedSRLevels = null;
 let cachedSRSpot   = 0;
+let cachedSRTs     = 0;
+let cachedSRDate   = "";
 
 async function computeSRLevels(spot) {
-  // Only recompute if spot moved >0.5% or not yet computed
-  if (cachedSRLevels && Math.abs(spot - cachedSRSpot) / cachedSRSpot < 0.005) {
+  // Recompute at least every 15 minutes and on each new trading date.
+  if (cachedSRLevels && cachedSRSpot > 0 && cachedSRDate === todayIST() &&
+      Date.now() - cachedSRTs < 15 * 60000 &&
+      Math.abs(spot - cachedSRSpot) / cachedSRSpot < 0.005) {
     return cachedSRLevels;
   }
 
@@ -4457,6 +4731,8 @@ async function computeSRLevels(spot) {
 
   cachedSRLevels = merged.sort((a, b) => b.strength - a.strength);
   cachedSRSpot   = spot;
+  cachedSRTs     = Date.now();
+  cachedSRDate   = todayIST();
   return cachedSRLevels;
 }
 
@@ -4508,7 +4784,7 @@ function renderSRLevels(levels, spot, srCtx) {
       background:${col}${near ? "22" : "11"};
       border:1px solid ${col}${near ? "55" : "33"};
       color:${col};font-weight:${near ? "700" : "500"}">
-      ${l.price} <span style="opacity:0.7">${isAbove ? "▲" : "▼"}${Math.abs(dist).toFixed(2)}%</span>
+      ${Number(l.price).toFixed(2)} <span style="opacity:0.7">${isAbove ? "▲" : "▼"}${Math.abs(dist).toFixed(2)}%</span>
     </span>`;
   }).join("");
 
@@ -4539,7 +4815,7 @@ const LAST_ENTRY_MINS     = 900;  // 15:00 — exits only after this
 const HARD_EXIT_MINS      = 915;  // 15:15 — force-close intraday positions
 const MAX_HOLD_MIN        = 120;  // time stop
 
-// Hard / soft no-trade windows. Hard blocks produce SKIP; soft blocks cap size.
+// Hard / soft no-trade windows. Hard blocks produce SKIP; soft windows are watch-only / paper-only.
 function getNoTradeWindow(expiry = getTargetExpiry(), event = getEventRisk()) {
   const s = getMarketSession();
   if (!s.isTradingDay) {
@@ -4558,7 +4834,7 @@ function getNoTradeWindow(expiry = getTargetExpiry(), event = getEventRisk()) {
     return { blocked: true, hard: true, label: "0-DTE expiry", reason: "Expiry day — no fresh option buys (theta/gamma crush); paper only" };
   }
   if (s.mins >= 720 && s.mins < 795) {
-    return { blocked: false, hard: false, penalty: true, label: "Lunch chop", reason: "12:00–13:15 low-liquidity chop — half size only" };
+    return { blocked: false, hard: false, penalty: true, label: "Lunch chop", reason: "12:00–13:15 low-liquidity chop — no fresh entries; paper-only" };
   }
   return { blocked: false, hard: false, label: "Open", reason: "" };
 }
@@ -4570,7 +4846,7 @@ function classifyDayType(ictx, expiry = getTargetExpiry()) {
     return { type: "expiry", label: "Expiry / 0-DTE", reason: "Gamma-day — no 0-DTE buys after 13:00" };
   }
   const bars = ictx?.todayBars || [];
-  if (bars.length < 6) return { type: "unknown", label: "n/a", reason: "Not enough intraday bars yet" };
+  if (bars.length < 4) return { type: "unknown", label: "n/a", reason: "Need at least four completed 15m bars for day-type classification" };
 
   const dayHigh = Math.max(...bars.map(b => b.h));
   const dayLow  = Math.min(...bars.map(b => b.l));
@@ -4582,7 +4858,12 @@ function classifyDayType(ictx, expiry = getTargetExpiry()) {
     arr.forEach(b => { if (b.v > 0) { pv += b.tp * b.v; vv += b.v; } });
     return vv > 0 ? pv / vv : (arr.length ? arr.reduce((s, b) => s + b.tp, 0) / arr.length : null);
   };
-  const recent = bars.slice(-8), prior = bars.slice(-16, -8);
+  // Once eight bars exist use the established 8-bar comparison. Earlier in
+  // the session compare the opening half with the latest half so the 10:30
+  // slot can still classify the day from five completed 15m bars.
+  const split = Math.ceil(bars.length / 2);
+  const recent = bars.length >= 8 ? bars.slice(-8) : bars.slice(split);
+  const prior = bars.length >= 8 ? bars.slice(-16, -8) : bars.slice(0, split);
   const vNow  = vwapOf(recent);
   const vPrev = prior.length ? vwapOf(prior) : vNow;
   const slope = vPrev ? (vNow - vPrev) / vPrev * 100 : 0;
@@ -4647,7 +4928,7 @@ function buildTriggerContext(priceData, volData, opts = {}) {
     if (s.key !== today || s.min < 555 || s.min + 5 > nowMin) return;
     const h = q.high?.[i] ?? c, l = q.low?.[i] ?? c;
     bars.push({
-      min: s.min, o, h, l, c,
+      min: s.min, ts: Number(t), o, h, l, c,
       tp: (h + l + c) / 3,
       v: vmap.get(`${s.key}|${s.min}`) || 0,
     });
@@ -4657,10 +4938,22 @@ function buildTriggerContext(priceData, volData, opts = {}) {
 
   let pv = 0, vv = 0;
   bars.forEach(b => { if (b.v > 0) { pv += b.tp * b.v; vv += b.v; } });
-  const vwap5 = vv > 0 ? pv / vv : bars.reduce((s, b) => s + b.tp, 0) / bars.length;
+  if (!(vv > 0)) return { available: false, bars: bars.length, reason: "NIFTYBEES volume unavailable for 5m confirmation VWAP" };
+  const vwap5 = pv / vv;
 
   const last = bars[bars.length - 1];
   const prev = bars.length >= 2 ? bars[bars.length - 2] : null;
+  const latestBarAgeMin = nowMin - (last.min + 5);
+  const lastBarEpoch = Number(last.ts);
+  const barCloseTimestampMs = Number.isFinite(Number(lastBarEpoch)) ? Number(lastBarEpoch) * 1000 + 5 * 60000 : null;
+  const recentBars = bars.slice(-3);
+  const recentBarsContiguous = recentBars.length === 3 &&
+    recentBars[1].min - recentBars[0].min === 5 && recentBars[2].min - recentBars[1].min === 5;
+  if (latestBarAgeMin < 0 || latestBarAgeMin > 10 || !recentBarsContiguous) {
+    return { available: false, bars: bars.length, latestBarAgeMin,
+      reason: latestBarAgeMin > 10 ? `latest completed 5m bar is ${Math.round(latestBarAgeMin)} min old` :
+        !recentBarsContiguous ? "recent 5m candles are missing or discontinuous" : "latest 5m candle is not complete" };
+  }
   const priorVols = bars.slice(0, -1).slice(-20).map(b => b.v).filter(v => v > 0);
   let volZ = 0;
   if (priorVols.length >= 5) {
@@ -4676,6 +4969,10 @@ function buildTriggerContext(priceData, volData, opts = {}) {
     lastHigh: last.h,
     lastLow: last.l,
     lastMin: last.min,
+    latestBarAgeMin,
+    barCloseTimestampMs,
+    recentBarsContiguous,
+    volumeSamples: priorVols.length,
     lastVol: last.v,
     // Previous completed 5m bar — needed to distinguish a fresh cross from
     // merely being on the same side of a level for hours.
@@ -4746,7 +5043,7 @@ function triggerFor(type, trend, trig) {
       else if (!bullBar) reason = "last 5m bar closed below its open";
       else if (!volOK)   reason = `volume z-score ${trig.volZ} < 0.5`;
     }
-    return { available: true, ok, reason, volZ: trig.volZ, lastClose: trig.lastClose, prevClose: trig.prevClose, barTime: trig.barTime, freshBreak: pdhFresh, staleBreak: pdhStale };
+    return { available: true, ok, reason, volZ: trig.volZ, lastClose: trig.lastClose, prevClose: trig.prevClose, barTime: trig.barTime, barCloseTimestampMs: trig.barCloseTimestampMs, freshBreak: pdhFresh, staleBreak: pdhStale };
   }
   if (type === "PE") {
     const belowVWAP = trig.lastClose < trend.vwap;
@@ -4761,7 +5058,7 @@ function triggerFor(type, trend, trig) {
       else if (!bearBar) reason = "last 5m bar closed above its open";
       else if (!volOK)   reason = `volume z-score ${trig.volZ} < 0.5`;
     }
-    return { available: true, ok, reason, volZ: trig.volZ, lastClose: trig.lastClose, prevClose: trig.prevClose, barTime: trig.barTime, freshBreak: pdlFresh, staleBreak: pdlStale };
+    return { available: true, ok, reason, volZ: trig.volZ, lastClose: trig.lastClose, prevClose: trig.prevClose, barTime: trig.barTime, barCloseTimestampMs: trig.barCloseTimestampMs, freshBreak: pdlFresh, staleBreak: pdlStale };
   }
   return { available: false, ok: false, reason: "no direction" };
 }
@@ -4773,29 +5070,81 @@ function bsDelta(S, K, T, r, sigma, type) {
   return type === "CE" ? normCDF(d1) : normCDF(d1) - 1;
 }
 
+function validateNseOptionQuote(ep, strike, type, maxAgeMs = 120000) {
+  const reasons = [];
+  const bid = Number(ep?.bid || 0), ask = Number(ep?.ask || 0), mid = Number(ep?.midPrice || 0);
+  const iv = Number(ep?.iv || 0), oi = Number(ep?.oi || 0);
+  const ts = parseNseTimestamp(ep?.chainTimestamp);
+  const ageMs = ts ? Date.now() - ts.getTime() : null;
+  if (!ep) reasons.push("quote missing");
+  const quoteStrike = Number(ep?.strike);
+  if (!(quoteStrike > 0)) reasons.push("quote strike missing");
+  else if (Math.abs(quoteStrike - Number(strike)) > 0.01) reasons.push("strike mismatch");
+  if (String(ep?.type || "").toUpperCase() !== String(type || "").toUpperCase()) reasons.push("option type mismatch");
+  if (!(bid > 0) || !(ask > 0) || !(mid > 0)) reasons.push("two-way bid/ask unavailable");
+  else if (ask < bid) reasons.push("crossed bid/ask market");
+  else {
+    const spreadPct = ((ask - bid) / mid) * 100;
+    if (spreadPct > 2.5) reasons.push(`spread ${spreadPct.toFixed(1)}% exceeds 2.5%`);
+    if (mid < bid - 0.05 || mid > ask + 0.05) reasons.push("mid-price outside bid/ask");
+  }
+  if (!(iv > 0)) reasons.push("implied volatility unavailable");
+  if (!(oi >= 10000)) reasons.push("open interest below 10,000");
+  if (!ts) reasons.push("NSE quote timestamp missing or invalid");
+  else if (!nseQuoteIsToday(ep.chainTimestamp)) reasons.push("quote is not from today's NSE session");
+  else if (ageMs < -30000) reasons.push("quote timestamp is in the future");
+  else if (ageMs > maxAgeMs) reasons.push(`quote stale (${Math.round(ageMs / 1000)}s)`);
+  return { ok: reasons.length === 0, reasons, reason: reasons.join("; "), ageMs, timestampMs: ts?.getTime() || null };
+}
+
+function signalHasFreshOptionQuote(sig, maxAgeMs = 120000) {
+  const qv = sig?.quoteValidation;
+  return !!(sig?.entryLive && qv?.ok && Number.isFinite(qv.timestampMs) &&
+    Date.now() - qv.timestampMs >= -30000 && Date.now() - qv.timestampMs <= maxAgeMs &&
+    nseQuoteIsToday(sig.liveQuoteTs || sig.quoteTs));
+}
+
+function blockSignalForQuote(sig, reason = "a fresh NSE two-way option quote is required") {
+  if (!sig || !sig.baseActionable) return;
+  sig.actionable = false;
+  sig.quoteGatePending = true;
+  sig.waitReason = `Entry blocked: NSE option quote validation failed: ${reason}`;
+  sig.cardClass = "wait";
+  const card = document.getElementById("sigCard");
+  if (card) card.className = "signal-card wait";
+  const note = document.getElementById("sigEntryNote");
+  if (note) note.textContent = `Black-Scholes ₹${sig.entryMid || "—"} is indicative only. ${sig.waitReason}.`;
+  const banner = document.getElementById("sigWaitBanner");
+  if (banner) { banner.style.display = "block"; banner.textContent = `⏳ ${sig.waitReason}`; }
+}
+
 function assessOptionQuality(ep, spot, dte) {
   const reasons = [];
   let ok = true;
   const bid = +ep?.bid || 0, ask = +ep?.ask || 0, mid = +ep?.midPrice || 0;
-  const spreadAbs = ask > 0 && bid > 0 ? Math.max(0, ask - bid) : 0;
-  const spreadPct = mid > 0 && spreadAbs > 0 ? spreadAbs / mid * 100 : null;
+  const crossed = bid > 0 && ask > 0 && ask < bid;
+  const spreadAbs = ask > 0 && bid > 0 && !crossed ? ask - bid : 0;
+  const spreadPct = mid > 0 && ask > 0 && bid > 0 && !crossed ? spreadAbs / mid * 100 : null;
   const oi = +ep?.oi || 0;
   const volume = +ep?.volume || 0;
   const iv = +ep?.iv || 0;
   const T = Math.max(0.5 / 252, (dte ?? 1) / 252);
-  const sigma = (iv > 0 ? iv : 15) / 100;
+  const sigma = (iv > 0 ? iv : 0) / 100;
   const delta = Math.abs(bsDelta(spot, ep?.strike || spot, T, 0.065, sigma, ep?.type || "CE"));
 
   if (!(mid > 0)) { ok = false; reasons.push("no live quote"); }
   if (!(bid > 0) || !(ask > 0)) { ok = false; reasons.push("no two-way bid/ask"); }
+  else if (crossed) { ok = false; reasons.push("crossed bid/ask market"); }
   else if (spreadPct != null && spreadPct > 2.5) {
     ok = false;
     reasons.push(`spread ${spreadPct.toFixed(1)}% > 2.5%`);
   }
+  if (!(iv > 0)) { ok = false; reasons.push("implied volatility unavailable"); }
   if (oi < 10000) { ok = false; reasons.push(`OI ${oi.toLocaleString("en-IN")} < 10,000`); }
-  if (delta < 0.30) { ok = false; reasons.push(`delta ${delta.toFixed(2)} < 0.30 (too OTM)`); }
+  if (!(volume > 0)) { ok = false; reasons.push("no traded volume today"); }
+  if (!(sigma > 0)) { ok = false; reasons.push("delta unavailable without IV"); }
+  else if (delta < 0.30) { ok = false; reasons.push(`delta ${delta.toFixed(2)} < 0.30 (too OTM)`); }
   else if (delta > 0.80) reasons.push(`delta ${delta.toFixed(2)} (deep ITM)`);
-  if (!(volume > 0)) reasons.push("no volume today");
 
   return {
     ok, spreadPct: spreadPct == null ? null : +spreadPct.toFixed(2),
@@ -4855,8 +5204,8 @@ function normalizeOptionLeg(leg, strike, type, expiry, chainTimestamp) {
   return {
     midPrice: mid,
     bid, ask,
-    strike: Number(leg.strike || strike || 0),
-    type: leg.type || type || "",
+    strike: Number(leg.strike ?? leg.strikePrice ?? 0),
+    type: String(leg.type ?? leg.optionType ?? "").toUpperCase(),
     iv: Number(leg.iv ?? leg.impliedVolatility ?? 0),
     oi: Number(leg.oi ?? leg.openInterest ?? 0),
     volume: Number(leg.volume ?? leg.totalTradedVolume ?? 0),
@@ -4975,6 +5324,11 @@ async function fetchExpectedMove(spot, expiry, bundle = null) {
     const ce = normalizeOptionLeg(bundle?.atmCE, atm, "CE", exp, bundle?.chainTimestamp);
     const pe = normalizeOptionLeg(bundle?.atmPE, atm, "PE", exp, bundle?.chainTimestamp);
     if (!ce?.midPrice || !pe?.midPrice) return null;
+    // Expected move is a strategy gate, so do not calculate it from last-traded
+    // prices or incomplete ATM legs. Require fresh, two-way NSE quotes on both.
+    const ceCheck = validateNseOptionQuote(ce, atm, "CE", 120000);
+    const peCheck = validateNseOptionQuote(pe, atm, "PE", 120000);
+    if (!ceCheck.ok || !peCheck.ok) return null;
     const dte = Math.max(1, exp?.daysToExpiry ?? 1);
     const straddle = ce.midPrice + pe.midPrice;
     return {
@@ -5096,7 +5450,7 @@ function renderSignalTargets(sig, data) {
   const basis = document.getElementById("sigTargetBasis");
   if (basis) {
     const parts = data.targets.map((t, i) =>
-      `T${i + 1} ${Math.round(t.spot).toLocaleString("en-IN")} (${t.source}) · ${t.emRatio.toFixed(2)}× EM`
+      `T${i + 1} ${Math.round(t.spot).toLocaleString("en-IN")} (${escHtml(t.source)}) · ${t.emRatio.toFixed(2)}× EM`
     );
     basis.innerHTML = `<strong>Target basis:</strong> ${parts.join(" · ")}<br>` +
       `<span style="color:var(--muted)">Nifty levels → premium at first-order Δ${data.delta.toFixed(2)}. ` +
@@ -5105,7 +5459,7 @@ function renderSignalTargets(sig, data) {
 }
 
 // Core signal logic — v2 with corrected factors
-function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, adRatio, breadthPct, gapPct, ivRank, srScorePenalty, volScore, volLabel, trend, trigger, dayType, sr, noTrade }) {
+function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, pcrIsReal = false, adRatio, breadthPct, gapPct, ivRank, srScorePenalty, volScore, volLabel, trend, trigger, dayType, sr, noTrade }) {
   const dayChgPct = ((spot - prevClose) / prevClose * 100);
   const atm = getATM(spot);
 
@@ -5114,17 +5468,11 @@ function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, adRatio, brea
   const warnings = []; // non-scoring flags shown separately
   const flags   = []; // hard filters that affect trade sizing
 
-  // ── HARD FILTER 1: IV RANK / PERCENTILE ──────────────────────────────
-  // IVR < 40% = options cheap = GOOD for buyers (pay less premium)
-  // IVR 40–60% = neutral, proceed with caution
-  // IVR > 60% = options expensive = BAD for buyers (overpaying for premium)
-  // IVR > 80% = do not buy options (premium will crush you on mean reversion)
-  let ivrFlag = "ok", ivrNote = "";
-  if (ivRank <= 20)       { ivrFlag = "great";  ivrNote = `IVR ${ivRank}% — Options cheap, great for buying`; score += 1; reasons.push(ivrNote); }
-  else if (ivRank <= 40)  { ivrFlag = "good";   ivrNote = `IVR ${ivRank}% — Options reasonably priced`; reasons.push(ivrNote); }
-  else if (ivRank <= 60)  { ivrFlag = "caution";ivrNote = `IVR ${ivRank}% — Options moderately expensive, reduce size`; warnings.push(ivrNote); }
-  else if (ivRank <= 80)  { ivrFlag = "bad";    ivrNote = `IVR ${ivRank}% — Options expensive, avoid buying`; score -= 1; warnings.push(ivrNote); flags.push("⚠ HIGH IVR: Reduce size by 50%"); }
-  else                    { ivrFlag = "avoid";  ivrNote = `IVR ${ivRank}% — Do NOT buy options — premium will decay fast`; score -= 2; warnings.push(ivrNote); flags.push("🚫 IVR > 80%: Skip — premium too expensive"); }
+  // Historical India VIX percentile is not option IV Rank. Without historical
+  // volatility for the selected option contract, do not label premiums cheap
+  // or expensive and do not apply an IVR-based skip rule.
+  const ivrFlag = "unavailable";
+  reasons.push("Option IV Rank unavailable — no IVR-based premium valuation applied");
 
   // ── HARD FILTER 2: GAP SIZE ───────────────────────────────────────────
   // Large gap = most of the move already happened, late entry risk
@@ -5141,13 +5489,17 @@ function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, adRatio, brea
   if (vix >= 22)       { score -= 1; warnings.push(`VIX ${vix.toFixed(1)} ≥ 22 — High vol regime: favor PE on breakdowns, stay selective`); flags.push(`🔴 VIX ${vix.toFixed(1)}: High risk — PE bias only or sit out`); }
   else if (vix >= 18)  { warnings.push(`VIX ${vix.toFixed(1)} elevated — reduce size, be selective`); }
   else if (vix >= 14)  { reasons.push(`VIX ${vix.toFixed(1)} normal range`); }
-  else if (vix < 14)   { score += 1; reasons.push(`VIX ${vix.toFixed(1)} low — calm regime, options cheap`); }
+  else if (vix < 14)   { score += 1; reasons.push(`VIX ${vix.toFixed(1)} low — calm index-volatility regime`); }
 
-  // ── FACTOR 2: VIX PERCENTILE (IVR context) ──────────────────────────
-  // Where is current VIX vs its 52w range — separate from absolute VIX
-  if (vixPercentile <= 25)     { score += 1; reasons.push(`VIX percentile ${vixPercentile}% — near 52w low, calm`); }
-  else if (vixPercentile >= 75) { score -= 1; reasons.push(`VIX percentile ${vixPercentile}% — near 52w high, caution`); }
-  else                          { reasons.push(`VIX percentile ${vixPercentile}% — mid-range`); }
+  // ── FACTOR 2: HISTORICAL INDIA VIX PERCENTILE ──────────────────────
+  // Where is current India VIX versus its one-year distribution; not option IV Rank
+  if (vixPercentile != null && Number.isFinite(Number(vixPercentile))) {
+    if (vixPercentile <= 25)      { score += 1; reasons.push(`VIX percentile ${vixPercentile}% — low versus its 1y history`); }
+    else if (vixPercentile >= 75) { score -= 1; reasons.push(`VIX percentile ${vixPercentile}% — high versus its 1y history`); }
+    else                          { reasons.push(`VIX percentile ${vixPercentile}% — middle of its 1y history`); }
+  } else {
+    reasons.push("VIX historical percentile unavailable — omitted from score");
+  }
 
   // ── FACTOR 3: A/D BREADTH (independent, non-PCR) ─────────────────────
   // Breadth is genuinely independent of PCR — broad market participation
@@ -5175,11 +5527,15 @@ function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, adRatio, brea
   else                      { reasons.push(`Volume data unavailable`); }
 
   // ── FACTOR 6: PCR NOTE ────────────────────────────────────────────────
-  // PCR comes from NSE option-chain OI (VIX proxy only if that fetch fails)
-  const pcrNote = "(NSE OI)";
-  if (pcr >= 1.2)      { score += 1; reasons.push(`PCR ~${pcr.toFixed(2)} ${pcrNote} — high put activity`); }
-  else if (pcr <= 0.8) { score -= 1; reasons.push(`PCR ~${pcr.toFixed(2)} ${pcrNote} — high call activity`); }
-  else                 { reasons.push(`PCR ~${pcr.toFixed(2)} ${pcrNote} — neutral`); }
+  // Only a current NSE option-chain OI PCR is scored. The VIX-derived UI
+  // fallback is a display aid, not a market-observed put/call ratio.
+  if (pcrIsReal && Number.isFinite(+pcr)) {
+    if (pcr >= 1.2)      { score += 1; reasons.push(`PCR ~${pcr.toFixed(2)} (NSE OI) — high put activity`); }
+    else if (pcr <= 0.8) { score -= 1; reasons.push(`PCR ~${pcr.toFixed(2)} (NSE OI) — high call activity`); }
+    else                 { reasons.push(`PCR ~${pcr.toFixed(2)} (NSE OI) — neutral`); }
+  } else {
+    reasons.push("PCR unavailable — proxy excluded from signal score");
+  }
 
   // ── SMR REMOVED as separate factor ───────────────────────────────────
   // SMR was just a remapped PCR (0–100 scale) = duplicating PCR weight
@@ -5210,17 +5566,51 @@ function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, adRatio, brea
   else if (score <= -2)          { direction = "BUY PE"; type = "PE"; confidence = "MEDIUM"; confClass = "conf-medium"; cardClass = "bearish"; emoji = "📉"; }
   else                           { direction = "SIDEWAYS"; type = null; confidence = "LOW";  confClass = "conf-low";    cardClass = "sideways"; emoji = "⚠️"; }
 
-  // IVR > 80 or large gap = force SIDEWAYS regardless
-  if (ivrFlag === "avoid" || gapFlag === "large") {
+  // A large opening gap remains a hard skip. VIX percentile is not option IVR,
+  // so it must not be used as a proxy for option-premium overpricing.
+  if (gapFlag === "large") {
     direction = "SKIP"; type = null; confidence = "LOW"; confClass = "conf-low"; cardClass = "sideways"; emoji = "🚫";
+  }
+
+  // Enforce the stricter thresholds described in the regime banner. The older
+  // build displayed these rules but still permitted medium-strength trades.
+  const marketBullish = breadthPct >= 55 && dayChgPct >= 0;
+  const marketBearish = breadthPct <= 45 && dayChgPct <= 0;
+  const forceRegimeSkip = reason => {
+    direction = "SKIP"; type = null; confidence = "LOW"; confClass = "conf-low";
+    cardClass = "sideways"; emoji = "🚫";
+    warnings.push(reason); flags.push(`🚫 ${reason}`);
+  };
+  if (vix >= 22) {
+    if (!(marketBearish && score <= -7 && type === "PE")) {
+      forceRegimeSkip("High VIX ≥22: only a score ≤−7 PE with bearish breadth/momentum is permitted; otherwise sit out.");
+    } else {
+      direction = "BUY PE"; type = "PE"; confidence = "HIGH";
+      confClass = "conf-high"; cardClass = "bearish"; emoji = "📉";
+    }
+  } else if (vix >= 18) {
+    const strongCE = marketBullish && score >= 6 && type === "CE";
+    const strongPE = marketBearish && score <= -6 && type === "PE";
+    if (!strongCE && !strongPE) {
+      forceRegimeSkip("Elevated VIX 18–22: require aligned breadth/momentum and absolute score ≥6; otherwise wait.");
+    } else if (strongCE) {
+      direction = "BUY CE"; type = "CE"; confidence = "HIGH";
+      confClass = "conf-high"; cardClass = "bullish"; emoji = "📈";
+    } else {
+      direction = "BUY PE"; type = "PE"; confidence = "HIGH";
+      confClass = "conf-high"; cardClass = "bearish"; emoji = "📉";
+    }
   }
 
   // ── TREND FILTER (VWAP / prior-day high-low) ─────────────────────────
   // CE is only valid above VWAP or above the prior-day high.
   // PE is only valid below VWAP or below the prior-day low.
-  // If trend data is unavailable we fail open (no block) and say so.
-  if (!trend?.available) {
-    warnings.push("Trend data unavailable — VWAP/PDH filter not applied this cycle");
+  // Trend is a hard strategy filter. Missing trend data cannot be treated as a pass.
+  if (type && !trend?.available) {
+    direction = "SKIP"; type = null; confidence = "LOW"; confClass = "conf-low";
+    cardClass = "sideways"; emoji = "🚫";
+    const msg = "Trend data unavailable — VWAP / prior-day levels are required; signal skipped";
+    warnings.push(msg); flags.push(msg);
   } else if (type === "CE" && !trend.ceOK) {
     direction = "SKIP"; type = null; confidence = "LOW"; confClass = "conf-low"; cardClass = "sideways"; emoji = "🚫";
     const msg = `🚫 Trend filter: CE needs price above VWAP (${Math.round(trend.vwap)}) or prior-day high (${Math.round(trend.pdh)})`;
@@ -5256,8 +5646,14 @@ function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, adRatio, brea
     warnings.push(`🚫 ${nt.reason}`);
     flags.push(`🚫 ${nt.label}: ${nt.reason}`);
   } else if (nt.penalty) {
+    // A soft no-trade window is not a reduced-size entry. Keep the directional
+    // bias for observation/backtesting, but make the signal explicitly
+    // watch-only so the UI and execution gate cannot imply a fresh entry.
+    actionable = false;
+    waitReason = waitReason ? `${waitReason}; ${nt.label} — paper-only observation` : `${nt.label} — ${nt.reason}`;
+    cardClass = "wait";
     warnings.push(`⚠ ${nt.label}: ${nt.reason}`);
-    flags.push(`⚠ ${nt.label} — half size only`);
+    flags.push(`⚠ ${nt.label} — paper-only observation; no fresh entries`);
   }
 
   // 5-minute confirmation: last completed 5m bar + volume z-score.
@@ -5351,7 +5747,7 @@ function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, adRatio, brea
     }
   }
 
-  const highRisk = vix > 20 || ivrFlag === "bad" || ivrFlag === "avoid";
+  const highRisk = vix >= 18;
   if (highRisk && cardClass !== "sideways" && cardClass !== "wait") {
     cardClass = "danger";
     confidence = confidence === "HIGH" ? "MEDIUM" : "LOW";
@@ -5362,7 +5758,7 @@ function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, adRatio, brea
   //   • Score abs ≥ 4 (strong conviction)
   //   • VIX < 20 (not spiking — OTM premiums are reasonable)
   //   • DTE ≥ 3 (enough time for move to materialise)
-  const canConsiderOTM = Math.abs(score) >= 4 && vix < 20 && dte >= 3;
+  const canConsiderOTM = Math.abs(score) >= 4 && vix < 18 && dte >= 3;
   const strongConviction = Math.abs(score) >= 6;
 
   // Strike selection grid:
@@ -5530,7 +5926,7 @@ function getEventRisk() {
   if (e.isExpiryDay) {
     return { level: 1, label: "Expiry day", note: "Expiry-day theta/gamma — small size only" };
   }
-  return { level: 2, label: "No event", note: "" };
+  return { level: 1, label: "No listed event", note: "The local event list is not exhaustive; verify official RBI, NSE and major company calendars." };
 }
 
 // R:R in index points: room to the next S/R vs the stop distance (premium risk ÷ delta).
@@ -5538,16 +5934,21 @@ function computeTradeRR(sig, inputs) {
   if (!sig.type || !sig.entryMid || !sig.slPrice) return 0;
   const atm = getATM(inputs.spot);
   const strikeDiff = Math.abs((sig.primaryStrike ?? atm) - atm);
-  const delta = Math.abs(sig.optionQ?.delta || (strikeDiff >= 100 ? 0.28 : strikeDiff >= 50 ? 0.38 : 0.50));
-  const riskPts = Math.max(1, (sig.entryMid - sig.slPrice) / delta);
+  const delta = Math.abs(Number(sig.optionQ?.delta) || (strikeDiff >= 100 ? 0.28 : strikeDiff >= 50 ? 0.38 : 0.50));
+  const riskPremium = Number(sig.entryMid) - Number(sig.slPrice);
+  if (!(Number.isFinite(riskPremium) && riskPremium > 0 && Number.isFinite(delta) && delta > 0)) return 0;
+  const riskPts = riskPremium / delta;
 
-  // Use the target we will actually display (S/R capped by expected move),
-  // not merely the nearest level — otherwise R:R can look better than T1.
-  const t1Spot = +sig.t1Spot || 0;
+  // Use the displayed T1 target and preserve direction. A CE target below spot
+  // or a PE target above spot is already invalid and must not receive a positive R:R.
+  const t1Spot = Number(sig.t1Spot);
   const fallbackLevel = sig.type === "CE" ? inputs.sr?.above?.price : inputs.sr?.below?.price;
-  const targetSpot = t1Spot || fallbackLevel;
-  const rewardPts = targetSpot ? Math.abs(targetSpot - inputs.spot) : inputs.spot * 0.005;
-  return Math.max(0, rewardPts / riskPts);
+  const targetSpot = Number.isFinite(t1Spot) && t1Spot > 0 ? t1Spot : Number(fallbackLevel);
+  if (!(Number.isFinite(targetSpot) && targetSpot > 0)) return 0;
+  const rewardPts = sig.type === "CE" ? targetSpot - Number(inputs.spot)
+    : sig.type === "PE" ? Number(inputs.spot) - targetSpot : -Infinity;
+  if (!(Number.isFinite(rewardPts) && rewardPts > 0)) return 0;
+  return rewardPts / riskPts;
 }
 
 function computeSetupQuality(sig, inputs, ctx = {}) {
@@ -5605,7 +6006,7 @@ function computeSetupQuality(sig, inputs, ctx = {}) {
 
   let finalScore = Math.round(Math.min(10, raw));
   if (sig.direction === "SIDEWAYS" || sig.direction === "SKIP") finalScore = Math.min(2, finalScore);
-  // A missing trend reading must never grade as A+: the filter is running open.
+  // Missing trend data is a hard signal block; this cap is only a defensive grade safeguard.
   if (!trend?.available) finalScore = Math.min(finalScore, 7);
   // R:R and event risk act as gates, not just points — plenty of trend + time
   // value should not produce an "A+" when there is no room to the next level.
@@ -5643,10 +6044,10 @@ function computeSetupQuality(sig, inputs, ctx = {}) {
   }
 
   let label, color;
-  if (finalScore >= 8)      { label = "A/A+ Setup — normal size";                  color = "#22c55e"; }
-  else if (finalScore >= 6) { label = "B Setup — half size only";                  color = "#84cc16"; }
-  else if (finalScore >= 4) { label = "C Setup — paper only";                      color = "#f59e0b"; }
-  else if (finalScore >= 2) { label = "D Setup — paper only / no trade";           color = "#f97316"; }
+  if (finalScore >= 8)      { label = "A/A+ Setup — normal-size candidate (manual sizing)"; color = "#22c55e"; }
+  else if (finalScore >= 6) { label = "B Setup — reduced-size candidate (manual sizing)"; color = "#84cc16"; }
+  else if (finalScore >= 4) { label = "C Setup — paper only (not executable)";      color = "#f59e0b"; }
+  else if (finalScore >= 2) { label = "D Setup — paper only / no trade (not executable)";           color = "#f97316"; }
   else                      { label = "SKIP — no trade (a successful outcome)";    color = "#ef4444"; }
 
   return { score: finalScore, label, color, breakdown, rr, dte, event: ev, trendUsed: trend?.state || "n/a", option: ctx.option || null, emRatio: ctx.emRatio ?? null };
@@ -5667,7 +6068,7 @@ function renderProbabilityScore(prob) {
 
   // Breakdown pills
   let pills = prob.breakdown.map(b =>
-    `<span class="prob-pill ${b.cls}">${b.label} ${b.pts > 0 ? "+" + b.pts.toFixed(1) : "0"}</span>`
+    `<span class="prob-pill ${b.cls}">${escHtml(b.label)} ${b.pts > 0 ? "+" + b.pts.toFixed(1) : "0"}</span>`
   ).join("");
   if (prob.option) {
     pills += `<span class="prob-pill ${prob.option.ok ? "pos" : "neg"}">Option ${prob.option.ok ? "OK" : "✕"} · Δ ${prob.option.delta}${prob.option.spreadPct != null ? " · spr " + prob.option.spreadPct + "%" : ""}</span>`;
@@ -5691,11 +6092,29 @@ function renderSignal(sig, inputs, logEvent = true) {
   const timeStr = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
   const nowMs = Date.now();
   const expiresAtMs = +sig.expiresAt || (nowMs + SIGNAL_VALIDITY_MIN * 60000);
+  if (!sig.displayUntil && sig.generatedAt) sig.displayUntil = +sig.generatedAt + SIGNAL_DISPLAY_HOLD_MIN * 60000;
   const expired = !!sig.expiresAt && nowMs > +sig.expiresAt;
   if (expired) {
     sig.actionable = false;
     sig.waitReason = "15-minute entry window expired — scrapped";
     sig.cardClass = "wait";
+  }
+  // A Black-Scholes premium is useful as an estimate, but never qualifies as
+  // an executable fill. Every new/restored candidate must pass a fresh NSE
+  // two-way quote check before the entry controls are enabled.
+  if (sig.type && sig.primaryStrike && !expired && !sig.entryLocked) {
+    if (typeof sig.baseActionable !== "boolean") sig.baseActionable = sig.actionable !== false;
+    if (typeof sig.baseWaitReason !== "string") sig.baseWaitReason = sig.waitReason || "";
+    if (typeof sig.baseCardClass !== "string") sig.baseCardClass = sig.cardClass || "sideways";
+    sig.quoteValidation = null;
+    sig.quoteLeg = null;
+    sig.entryLive = false;
+    sig.quoteGatePending = !!sig.baseActionable;
+    if (sig.baseActionable) {
+      sig.actionable = false;
+      sig.waitReason = "Waiting for a fresh NSE two-way option quote";
+      sig.cardClass = "wait";
+    }
   }
   const generatedTimeStr = sig.generatedAt
     ? new Date(sig.generatedAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true })
@@ -5797,9 +6216,9 @@ function renderSignal(sig, inputs, logEvent = true) {
       : `Range: ₹${calcOptionEntry(inputs.spot, sig.primaryStrike, sig.type, sig.expiry?.daysToExpiry ?? 5, inputs.vix).entryLow} – ₹${calcOptionEntry(inputs.spot, sig.primaryStrike, sig.type, sig.expiry?.daysToExpiry ?? 5, inputs.vix).entryHigh}`;
     document.getElementById("sigExitPrice").textContent   = `₹${sig.slPrice}`;
     document.getElementById("sigExitNote").textContent    = `Exit if falls to ₹${sig.slPrice} (–30%)`;
-    document.getElementById("sigEntryNote").innerHTML     = cachedPlan
-      ? "Restored scheduled signal — planned levels from generation time."
-      : `⟳ Fetching NSE option quote... (Black-Scholes est: ₹${sig.entryMid})`;
+    document.getElementById("sigEntryNote").textContent = cachedPlan
+      ? `Restored plan. Black-Scholes ₹${sig.entryMid} is indicative only; waiting for a fresh NSE quote.`
+      : `Fetching NSE option quote. Black-Scholes ₹${sig.entryMid} is indicative only and cannot be used to enable entry.`;
     document.getElementById("sigSL").textContent = `🛑 SL: Exit at ₹${sig.slPrice} · Entry ~₹${sig.entryMid} · Max loss ~₹${Math.round((sig.entryMid - sig.slPrice) * NIFTY_LOT_SIZE)} per lot`;
     renderSignalTargets(sig, targetData);
 
@@ -5879,7 +6298,7 @@ function renderSignal(sig, inputs, logEvent = true) {
       : sig.actionable === false
         ? `${sig.waitReason}`
         : sig.type
-          ? `Signal generated at ${generatedTimeStr} · entry valid ${SIGNAL_VALIDITY_MIN} min (until ${validUntil})`
+          ? `Signal generated at ${generatedTimeStr} · kept visible for ${SIGNAL_DISPLAY_HOLD_MIN} min · entry valid ${SIGNAL_VALIDITY_MIN} min (until ${validUntil})`
           : (sig.waitReason || `Signal generated at ${generatedTimeStr} — no trade`);
 
   document.getElementById("sigConfBadge").textContent = expired ? "● EXPIRED"
@@ -5891,29 +6310,30 @@ function renderSignal(sig, inputs, logEvent = true) {
   const lines = sig.strikeName.split("\n");
   const dteColor = sig.expiry?.daysToExpiry <= 1 ? "#ef4444" : sig.expiry?.daysToExpiry <= 3 ? "#f59e0b" : "#22c55e";
   document.getElementById("sigStrike").innerHTML = lines.map((l, i) => {
-    if (i === 0) return `<span style="font-size:1.1rem;font-weight:700">${l}</span>`;
-    if (l.includes("Expiry:") || l.includes("expiry")) return `<span style="font-size:0.72rem;color:${dteColor};font-weight:600">${l}</span>`;
-    if (l.includes("Expiry day") || l.includes("⚡")) return `<span style="font-size:0.72rem;color:#ef4444;font-weight:700">${l}</span>`;
-    if (l.includes("Alt:")) return `<span style="font-size:0.68rem;color:var(--muted)">${l}</span>`;
-    if (l.includes("💡")) return `<span style="font-size:0.7rem;color:var(--accent2)">${l}</span>`;
-    return `<span style="font-size:0.7rem;color:var(--muted2)">${l}</span>`;
+    const safeLine = escHtml(l);
+    if (i === 0) return `<span style="font-size:1.1rem;font-weight:700">${safeLine}</span>`;
+    if (l.includes("Expiry:") || l.includes("expiry")) return `<span style="font-size:0.72rem;color:${dteColor};font-weight:600">${safeLine}</span>`;
+    if (l.includes("Expiry day") || l.includes("⚡")) return `<span style="font-size:0.72rem;color:#ef4444;font-weight:700">${safeLine}</span>`;
+    if (l.includes("Alt:")) return `<span style="font-size:0.68rem;color:var(--muted)">${safeLine}</span>`;
+    if (l.includes("💡")) return `<span style="font-size:0.7rem;color:var(--accent2)">${safeLine}</span>`;
+    return `<span style="font-size:0.7rem;color:var(--muted2)">${safeLine}</span>`;
   }).join("<br>");
 
   // Reasons, warnings, flags
   let reasonHTML = "<div style='margin-bottom:6px'><strong>Factors scored:</strong> " +
-    sig.reasons.map(r => `<span style='color:var(--muted2)'>• ${r}</span>`).join(" ") + "</div>";
+    sig.reasons.map(r => `<span style='color:var(--muted2)'>• ${escHtml(r)}</span>`).join(" ") + "</div>";
   if (sig.warnings?.length) {
     reasonHTML += "<div style='margin-bottom:4px;color:#f59e0b'><strong>⚠ Warnings:</strong> " +
-      sig.warnings.map(w => `• ${w}`).join(" ") + "</div>";
+      sig.warnings.map(w => `• ${escHtml(w)}`).join(" ") + "</div>";
   }
   if (sig.flags?.length) {
     reasonHTML += "<div style='padding:6px 8px;background:rgba(239,68,68,0.08);border-radius:6px;border-left:2px solid #ef4444;font-size:0.68rem'>" +
-      sig.flags.map(f => `<div style='color:#ef4444'>${f}</div>`).join("") + "</div>";
+      sig.flags.map(f => `<div style='color:#ef4444'>${escHtml(f)}</div>`).join("") + "</div>";
   }
   // SMR label clarification
   reasonHTML += `<div style='margin-top:6px;font-size:0.65rem;color:var(--muted);border-top:1px solid var(--border);padding-top:5px'>
     ℹ SMR shown as UI indicator only (not scored) — it mirrors PCR and would duplicate sentiment weighting.<br>
-    ℹ PCR is now read from the NSE option chain for the selected expiry (PE OI / CE OI).
+    ℹ PCR contributes to the signal score only when fresh NSE option-chain OI is available; the VIX proxy is display-only.
   </div>`;
   document.getElementById("sigReason").innerHTML = reasonHTML;
 
@@ -5926,9 +6346,11 @@ function renderSignal(sig, inputs, logEvent = true) {
   document.getElementById("si-gap").innerHTML       = `<span style="color:${gapColor}">${(inputs.gapPct||0) >= 0 ? "+" : ""}${(inputs.gapPct||0).toFixed(2)}% ${Math.abs(inputs.gapPct||0) >= 0.8 ? "⚠" : "✓"}</span>`;
   document.getElementById("si-vix").textContent     = inputs.vix.toFixed(2);
   document.getElementById("si-vix").style.color     = inputs.vix >= 22 ? "#ef4444" : inputs.vix >= 18 ? "#f59e0b" : "#22c55e";
-  document.getElementById("si-vixpct").textContent  = (inputs.vixPercentile||50) + "th percentile";
-  document.getElementById("si-vixpct").style.color  = (inputs.vixPercentile||50) >= 75 ? "#ef4444" : (inputs.vixPercentile||50) <= 25 ? "#22c55e" : "#f59e0b";
-  document.getElementById("si-pcr").innerHTML       = `${inputs.pcr.toFixed(2)} <small style="color:var(--muted)">(NSE OI)</small>`;
+  document.getElementById("si-vixpct").textContent  = inputs.vixPercentile == null ? "N/A" : inputs.vixPercentile + "th percentile";
+  document.getElementById("si-vixpct").style.color  = inputs.vixPercentile == null ? "var(--muted)" : inputs.vixPercentile >= 75 ? "#ef4444" : inputs.vixPercentile <= 25 ? "#22c55e" : "#f59e0b";
+  document.getElementById("si-pcr").innerHTML       = inputs.pcrIsReal
+    ? `${inputs.pcr.toFixed(2)} <small style="color:var(--muted)">(NSE OI)</small>`
+    : `N/A <small style="color:var(--muted)">(proxy excluded)</small>`;
   document.getElementById("si-ad").textContent      = inputs.adRatio;
   document.getElementById("si-breadth").textContent = inputs.breadthPct + "% bullish";
   document.getElementById("si-breadth").style.color = inputs.breadthPct >= 60 ? "#22c55e" : inputs.breadthPct <= 40 ? "#ef4444" : "#f59e0b";
@@ -6004,7 +6426,9 @@ function renderSignal(sig, inputs, logEvent = true) {
     currentSignalAddPromise = tlogAddEntry(sig, inputs, prob);
     currentSignalAddPromise.then(entry => {
       if (!entry) return;
-      if (entry.status === "SIGNAL" && currentSignal === sig) {
+      // Keep the ID for WATCH rows too. A row created while a live quote is
+      // pending may be promoted only after a fresh quote passes validation.
+      if ((entry.status === "SIGNAL" || entry.status === "WATCH") && currentSignal === sig) {
         currentSignalTlogId = entry.id;
         if (sig.entryLive) syncCurrentSignalLogTargets(sig).catch(() => {});
       }
@@ -6019,6 +6443,8 @@ function renderSignal(sig, inputs, logEvent = true) {
   if (!sig.expiresAt) sig.expiresAt = expiresAtMs;
   if (logEvent) persistSignalState(sig, inputs);
   document.getElementById("sigNextTime").textContent = getNextSignalTime();
+  updateSignalRetentionStatus();
+  updateSignalCaptureStatus();
 }
 
 /* ─── VOLUME CONFIRMATION ENGINE ─── */
@@ -6085,14 +6511,16 @@ function buildIntradayContext(priceData, volData, opts = {}) {
   const todayBars = completed(days.get(today) || []);
   const prevKeys  = keys.filter(k => k < today);
   const prevBars  = prevKeys.length ? days.get(prevKeys[prevKeys.length - 1]) : [];
+  const latest15 = todayBars[todayBars.length - 1] || null;
+  const latest15AgeMin = latest15 ? nowMin - (latest15.min + 15) : Infinity;
+  const currentBarsFresh = latest15AgeMin >= 0 && latest15AgeMin <= 25;
 
-  // VWAP on Nifty prices weighted by ETF volume; TWAP fallback
+  // Proxy VWAP uses NIFTYBEES volume. If aligned ETF volume is missing,
+  // return unavailable rather than relabel a simple TWAP as VWAP.
   let pv = 0, vv = 0;
   todayBars.forEach(b => { if (b.v > 0) { pv += b.tp * b.v; vv += b.v; } });
-  const vwap = vv > 0
-    ? pv / vv
-    : (todayBars.length ? todayBars.reduce((s, b) => s + b.tp, 0) / todayBars.length : null);
-  const vwapBasis = vv > 0 ? "VWAP (ETF vol)" : "TWAP";
+  const vwap = vv > 0 ? pv / vv : null;
+  const vwapBasis = vv > 0 ? "NIFTYBEES-volume proxy VWAP" : "unavailable";
 
   // Same-time-of-day cumulative volume over up to 20 prior sessions
   const cumVol = bars => completed(bars).reduce((s, b) => s + (b.v || 0), 0);
@@ -6101,7 +6529,12 @@ function buildIntradayContext(priceData, volData, opts = {}) {
   const todayVol = cumVol(days.get(today) || []);
 
   return {
-    available: !!vwap && prevBars.length > 0 && todayBars.length > 0,
+    available: Number.isFinite(vwap) && vwap > 0 && prevBars.length >= 20 && todayBars.length >= 4 && currentBarsFresh,
+    unavailableReason: !Number.isFinite(vwap) || !(vwap > 0) ? "NIFTYBEES volume unavailable for proxy VWAP" :
+      prevBars.length < 20 ? `prior-session history incomplete (${prevBars.length}/20 bars)` :
+      todayBars.length < 4 ? `today's completed 15m history incomplete (${todayBars.length}/4 bars)` :
+      !currentBarsFresh ? `latest completed 15m bar is ${Math.round(latest15AgeMin)} min old` : "",
+    latest15AgeMin,
     vwap, vwapBasis,
     pdh: prevBars.length ? Math.max(...prevBars.map(b => b.h)) : null,
     pdl: prevBars.length ? Math.min(...prevBars.map(b => b.l)) : null,
@@ -6156,6 +6589,13 @@ const fmtVol = v => v > 1e9 ? (v / 1e9).toFixed(2) + "B"
                   : v > 1e3 ? (v / 1e3).toFixed(1) + "K"
                   : String(Math.round(v));
 
+function sameTimeVolumeRatio(ctx) {
+  if (!ctx?.volumeAvailable || !Number.isFinite(Number(ctx.todayVol)) || Number(ctx.todayVol) <= 0 ||
+      !Number.isFinite(Number(ctx.avgSameTimeVol)) || Number(ctx.avgSameTimeVol) <= 0) return null;
+  const ratio = Number(ctx.todayVol) / Number(ctx.avgSameTimeVol);
+  return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
+}
+
 // Volume score: high participation is treated as a conviction multiplier,
 // low participation as a warning. No direction argument — the old
 // direction-dependent "+1" could never fire and compared a partial session
@@ -6166,13 +6606,12 @@ async function computeVolumeConfirmation(ictx = null) {
   // per-day cache would freeze the 09:30 ratio and reuse it at 14:30.
   if (cachedVolDate === today && cachedVolData && Date.now() - cachedVolAt < 5 * 60000) return cachedVolData;
 
-  const fail = { volScore: 0, volLabel: "N/A", volClass: "vol-na", volRatio: 1,
-                 todayVolFmt: "—", avg20Fmt: "—", volBasis: "n/a" };
+  const fail = { volScore: 0, volLabel: "N/A", volClass: "vol-na", volRatio: null,
+                 todayVolFmt: "—", avg20Fmt: "—", volBasis: "n/a", volumeAvailable: false };
   try {
     const ctx = ictx || await getIntradayContext();
-    if (!ctx?.volumeAvailable || !(ctx.avgSameTimeVol > 0)) return fail;
-
-    const ratio = ctx.todayVol / ctx.avgSameTimeVol;
+    const ratio = sameTimeVolumeRatio(ctx);
+    if (ratio == null) return fail;
     let volScore, volLabel, volClass;
     if (ratio >= 1.25) {
       volScore = 1;  volClass = "vol-high";
@@ -6193,6 +6632,7 @@ async function computeVolumeConfirmation(ictx = null) {
       todayVolFmt: fmtVol(ctx.todayVol),
       avg20Fmt: fmtVol(ctx.avgSameTimeVol),
       volBasis: ctx.volProxy ? `${ctx.volProxy} same-time (${ctx.priorDays}d)` : "same-time",
+      volumeAvailable: true,
     };
     cachedVolData = result;
     cachedVolDate = today;
@@ -6214,6 +6654,42 @@ function tlogLocalRead() {
 function tlogLocalWrite(entries) {
   try { localStorage.setItem(TLOG_LS_KEY, JSON.stringify({ entries })); return true; } catch { return false; }
 }
+function sanitizeTlogEntries(entries) {
+  const allowedStatus = new Set(["SIGNAL", "WATCH", "OPEN", "CLOSED", "EXPIRED", "SKIP"]);
+  const allowedOutcome = new Set(["SIGNAL", "WATCH", "PENDING", "WIN", "LOSS", "BREAKEVEN", "MISSED", "SKIP"]);
+  const allowedVolClass = new Set(["vol-high", "vol-low", "vol-normal", "vol-na"]);
+  if (!Array.isArray(entries)) return [];
+  return entries.filter(e => e && typeof e === "object" && Number.isSafeInteger(Number(e.id)) && Number(e.id) > 0)
+    .slice(-2000).map(e => ({
+      ...e,
+      id: Math.trunc(Number(e.id)),
+      date: safeText(e.date, 32),
+      time: safeText(e.time, 24),
+      direction: safeText(e.direction, 32),
+      strike: safeText(e.strike, 64),
+      strikeType: e.strikeType === "CE" || e.strikeType === "PE" ? e.strikeType : null,
+      entrySource: safeText(e.entrySource, 64),
+      volLabel: safeText(e.volLabel, 160),
+      volClass: allowedVolClass.has(e.volClass) ? e.volClass : "vol-na",
+      regime: safeText(e.regime, 80),
+      waitReason: safeText(e.waitReason, 300),
+      notes: safeText(e.notes, 1000),
+      status: allowedStatus.has(e.status) ? e.status : "",
+      outcome: allowedOutcome.has(e.outcome) ? e.outcome : "",
+      quoteTs: safeText(e.quoteTs, 48),
+      quoteError: safeText(e.quoteError, 300),
+      exitDueReason: safeText(e.exitDueReason, 120),
+      exitSource: ["USER-RECORDED", "USER-ACCEPTED-MARK", "SIMULATED-MARK"].includes(e.exitSource) ? e.exitSource : "",
+      needsManualClose: e.needsManualClose === true,
+      entryTaken: e.entryTaken === true,
+      breakevenArmed: e.breakevenArmed === true,
+      ...Object.fromEntries(["score", "signalScore", "rr", "entryPrice", "exitPrice", "plannedEntry", "slPrice", "t1Price", "t2Price", "t3Price", "plannedSl", "plannedT1", "plannedT2", "plannedT3", "t1Spot", "t2Spot", "t3Spot", "dailyEM", "lastPrice", "entryAt", "lastUpdate", "mfe", "mae", "volRatio", "ivRank", "vixPercentile", "vix", "pcr", "spot", "strikeValue", "expiresAt", "signalExpiresAt", "signalGeneratedAt", "triggerBarCloseAt", "quoteValidatedAt", "quoteCheckedAt", "emRatio", "actualRR"].map(k => [k, e[k] == null || e[k] === "" ? null : (Number.isFinite(Number(e[k])) ? Number(e[k]) : null)])),
+      partials: Array.isArray(e.partials) ? e.partials.slice(0, 20).map(p => ({
+        weight: Number.isFinite(Number(p?.weight)) ? Number(p.weight) : 0,
+        price: Number.isFinite(Number(p?.price)) ? Number(p.price) : 0
+      })) : []
+    }));
+}
 
 async function tlogRead() {
   if (getGHToken()) {
@@ -6222,12 +6698,12 @@ async function tlogRead() {
       if (r.ok) {
         const meta = await r.json();
         const content = JSON.parse(b64Decode(meta.content.replace(/\n/g,"")));
-        return { entries: content.entries || [], sha: meta.sha, source: "github" };
+        return { entries: sanitizeTlogEntries(content.entries || []), sha: meta.sha, source: "github" };
       }
     } catch {}
   }
   const local = tlogLocalRead();
-  return { entries: local?.entries || [], sha: null, source: local ? "local" : "none" };
+  return { entries: sanitizeTlogEntries(local?.entries || []), sha: null, source: local ? "local" : "none" };
 }
 
 async function tlogWrite(entries, sha) {
@@ -6262,7 +6738,7 @@ async function tlogLoad() {
   const el = document.getElementById("tlogStorageStatus");
   if (el) { el.textContent = "⟳ Loading log..."; el.style.color = "#f59e0b"; }
   const { entries, sha, source } = await tlogRead();
-  tlogEntries = entries;
+  tlogEntries = sanitizeTlogEntries(entries);
   tlogSHA     = sha;
   tlogEntries.forEach(normalizeTlogStatus);
   await tlogSweepStalePositions();
@@ -6311,14 +6787,14 @@ function getActiveSignal() {
 }
 function tlogPnlPct(e) {
   if (e.pnlPct != null) return +e.pnlPct;
-  if (e.exitPrice && e.entryPrice) return (e.exitPrice - e.entryPrice) / e.entryPrice * 100;
+  if (e.exitPrice != null && e.entryPrice > 0) return (e.exitPrice - e.entryPrice) / e.entryPrice * 100;
   if (e.status === "OPEN" && e.lastPrice && e.entryPrice) return (e.lastPrice - e.entryPrice) / e.entryPrice * 100;
   return null;
 }
 function tlogStatusBadge(status) {
   const key = String(status || "").toLowerCase();
   const cls = ["signal", "watch", "open", "closed", "expired", "skip"].includes(key) ? key : "closed";
-  return `<span class="tlog-status tlog-status-${cls}">${status || "—"}</span>`;
+  return `<span class="tlog-status tlog-status-${cls}">${escHtml(status || "—")}</span>`;
 }
 
 function renderTlog() {
@@ -6339,7 +6815,10 @@ function renderTlog() {
   tbody.innerHTML = sorted.map(e => {
     const dirColor  = e.direction?.includes("CE") ? "#22c55e" : e.direction?.includes("PE") ? "#ef4444" : "#f59e0b";
     const pnlPct    = tlogPnlPct(e);
-    const pnl       = pnlPct == null ? "—" : (pnlPct > 0 ? "+" : "") + pnlPct.toFixed(1) + "%";
+    const scoreNum  = Number(e.score);
+    const entryNum  = Number(e.entryPrice);
+    const exitNum   = Number(e.exitPrice);
+    const pnl       = pnlPct == null || !Number.isFinite(pnlPct) ? "—" : (pnlPct > 0 ? "+" : "") + pnlPct.toFixed(1) + "%";
     const pnlColor  = pnlPct == null ? "var(--muted)" : pnlPct > 0 ? "#22c55e" : pnlPct < 0 ? "#ef4444" : "var(--muted2)";
     const outcome   = e.status === "SIGNAL" ? "AWAITING"
                     : e.status === "WATCH"  ? "WATCH"
@@ -6352,17 +6831,17 @@ function renderTlog() {
                        : "tlog-outcome-pending";
 
     const entryCell = e.status === "SIGNAL"
-      ? `<input id="tlogEntry-${e.id}" type="number" step="0.05" min="0.05" value="${e.entryPrice ?? ""}" title="Edit to your actual fill, then click Take"
+      ? `<input id="tlogEntry-${e.id}" type="number" step="0.05" min="0.05" value="${Number.isFinite(entryNum) ? entryNum : ""}" title="Edit to your actual fill, then click Take"
           style="width:70px;background:var(--surface2);border:1px solid var(--border2);color:var(--text);padding:2px 5px;border-radius:4px;font-size:0.72rem;font-family:'Inter',sans-serif">`
-      : e.entryPrice
-        ? `<span style="color:var(--accent)">₹${e.entryPrice}</span>${e.entrySource ? `<div style="font-size:0.55rem;color:var(--muted)">${e.entrySource}</div>` : ""}`
+      : Number.isFinite(entryNum) && entryNum > 0
+        ? `<span style="color:var(--accent)">₹${entryNum}</span>${e.entrySource ? `<div style="font-size:0.55rem;color:var(--muted)">${escHtml(e.entrySource)}</div>` : ""}`
         : "—";
 
     const exitCell = e.status === "OPEN"
       ? `<input type="number" step="0.05" placeholder="Exit ₹" onchange="tlogUpdateExit(${e.id}, this.value)"
           style="width:65px;background:var(--surface2);border:1px solid var(--border2);color:var(--text);padding:2px 5px;border-radius:4px;font-size:0.72rem;font-family:'Inter',sans-serif">`
-      : e.exitPrice
-        ? `<span style="color:${e.exitPrice > e.entryPrice ? "#22c55e" : "#ef4444"}">₹${e.exitPrice}</span>`
+      : Number.isFinite(exitNum) && exitNum > 0
+        ? `<span style="color:${exitNum > entryNum ? "#22c55e" : "#ef4444"}">₹${exitNum}</span>`
         : "—";
 
     const action = e.status === "SIGNAL"
@@ -6373,18 +6852,18 @@ function renderTlog() {
         : `<button class="tlog-edit-btn" onclick="tlogDelete(${e.id})" title="Delete">✕</button>`;
 
     return `<tr data-tlog-id="${e.id}">
-      <td style="color:var(--muted2);white-space:nowrap">${e.date}</td>
-      <td style="color:var(--muted2)">${e.time}</td>
-      <td style="color:${dirColor};font-weight:700">${e.direction || "—"}</td>
-      <td style="font-weight:700;color:${e.score >= 8 ? "#22c55e" : e.score >= 6 ? "#84cc16" : e.score >= 4 ? "#f59e0b" : "#ef4444"}">${e.score ?? "—"}/10</td>
-      <td style="color:var(--text)">${e.strike || "—"}</td>
+      <td style="color:var(--muted2);white-space:nowrap">${escHtml(e.date)}</td>
+      <td style="color:var(--muted2)">${escHtml(e.time)}</td>
+      <td style="color:${dirColor};font-weight:700">${escHtml(e.direction || "—")}</td>
+      <td style="font-weight:700;color:${scoreNum >= 8 ? "#22c55e" : scoreNum >= 6 ? "#84cc16" : scoreNum >= 4 ? "#f59e0b" : "#ef4444"}">${Number.isFinite(scoreNum) ? scoreNum : "—"}/10</td>
+      <td style="color:var(--text)">${escHtml(e.strike || "—")}</td>
       <td>${entryCell}</td>
-      <td><span class="vol-badge ${e.volClass || "vol-na"}">${e.volLabel?.split("—")[0]?.trim() || "—"}</span></td>
-      <td style="font-size:0.68rem;color:var(--muted2)">${e.regime?.replace(/[🟢🟡🟠🔴⚪]/u,"").trim().slice(0,18) || "—"}</td>
+      <td><span class="vol-badge ${e.volClass || "vol-na"}">${escHtml(e.volLabel?.split("—")[0]?.trim() || "—")}</span></td>
+      <td style="font-size:0.68rem;color:var(--muted2)">${escHtml(e.regime?.replace(/[🟢🟡🟠🔴⚪]/u,"").trim().slice(0,18) || "—")}</td>
       <td>${exitCell}</td>
       <td class="tlog-pnl" style="color:${pnlColor};font-weight:600">${pnl}</td>
       <td title="${escHtml(e.waitReason || "")}">${tlogStatusBadge(e.status)}</td>
-      <td><span class="tlog-outcome ${outcomeClass}">${outcome}</span></td>
+      <td><span class="tlog-outcome ${outcomeClass}">${escHtml(outcome)}</span></td>
       <td><input type="text" value="${escHtml(e.notes || "")}" placeholder="Add note..." onchange="tlogUpdateNotes(${e.id}, this.value)"
         style="width:100px;background:var(--surface2);border:1px solid var(--border2);color:var(--text);padding:2px 5px;border-radius:4px;font-size:0.68rem;font-family:'Inter',sans-serif"></td>
       <td style="white-space:nowrap">${action}</td>
@@ -6500,12 +6979,17 @@ async function tlogAddEntry(sig, inputs, prob) {
   let entryPrice = sig.entryMid || null;
   let entrySource = sig.entryLive ? "NSE planned" : "BS planned";
   let quoteTs = sig.liveQuoteTs || sig.quoteTs || null;
+  let liveQuotePassed = false;
+  let liveOptionQuality = null;
   try {
     const live = await fetchRealOptionPrice(sig.primaryStrike, sig.type, { spot: inputs.spot, maxAgeMs: 5000 });
-    if (live?.midPrice) {
+    const liveCheck = validateNseOptionQuote(live, sig.primaryStrike, sig.type, 120000);
+    if (live?.midPrice && liveCheck.ok) {
       entryPrice = live.midPrice;
       entrySource = "NSE planned";
       quoteTs = live.chainTimestamp || quoteTs;
+      liveQuotePassed = true;
+      liveOptionQuality = assessOptionQuality(live, inputs.spot, sig.expiry?.daysToExpiry ?? 5);
     }
   } catch {}
 
@@ -6517,6 +7001,18 @@ async function tlogAddEntry(sig, inputs, prob) {
     status = "SKIP"; outcome = "SKIP"; waitReason = sig.waitReason || "No trade";
   } else if (sig.actionable === false) {
     status = "WATCH"; outcome = "WATCH"; waitReason = sig.waitReason || "Trigger not confirmed";
+  } else if (!liveQuotePassed) {
+    status = "WATCH"; outcome = "WATCH"; waitReason = "Waiting for a fresh validated NSE option quote";
+    expiresAt = sig.expiresAt || (Date.now() + SIGNAL_VALIDITY_MIN * 60000);
+  } else if (liveOptionQuality && !liveOptionQuality.ok) {
+    status = "WATCH"; outcome = "WATCH"; waitReason = `Option quality blocks entry: ${liveOptionQuality.summary}`;
+    expiresAt = sig.expiresAt || (Date.now() + SIGNAL_VALIDITY_MIN * 60000);
+  } else if (Number(sig.emRatio) > 1.2) {
+    status = "WATCH"; outcome = "WATCH"; waitReason = `Expected-move gate: T1 requires ${Number(sig.emRatio).toFixed(2)}× daily EM`;
+    expiresAt = sig.expiresAt || (Date.now() + SIGNAL_VALIDITY_MIN * 60000);
+  } else if (!Number.isFinite(Number(prob?.score)) || Number(prob.score) < 6) {
+    status = "WATCH"; outcome = "WATCH"; waitReason = `Setup grade ${Number.isFinite(Number(prob?.score)) ? prob.score + "/10" : "unavailable"} is paper-only; minimum executable grade is B (6/10)`;
+    expiresAt = sig.expiresAt || (Date.now() + SIGNAL_VALIDITY_MIN * 60000);
   } else if (open) {
     status = "WATCH"; outcome = "WATCH"; waitReason = "Position already open — watch only";
   } else if (active) {
@@ -6544,6 +7040,7 @@ async function tlogAddEntry(sig, inputs, prob) {
     signalExpiresAt: sig.expiresAt || null,
     signalGeneratedAt: sig.generatedAt || null,
     triggerVolZ: sig.trigger?.volZ ?? null,
+    triggerBarCloseAt: sig.trigger?.barCloseTimestampMs ?? null,
     triggerOk: sig.trigger?.ok ?? null,
     triggerReason: sig.trigger?.reason ?? null,
     reversalGuard: sig.reversalGuard ?? null,
@@ -6569,6 +7066,13 @@ async function tlogAddEntry(sig, inputs, prob) {
     t3Spot:       sig.t3Spot ?? null,
     targetBasis:  sig.targetBasis ?? null,
     dailyEM:      sig.dailyEM ?? sig.expMove?.daily ?? null,
+    emRatio:      sig.emRatio ?? null,
+    optionQualityOk: liveOptionQuality?.ok ?? null,
+    optionQualitySummary: liveOptionQuality?.summary ?? null,
+    quoteValidatedAt: liveQuotePassed ? Date.now() : null,
+    quoteCheckedAt: Date.now(),
+    quoteError: liveQuotePassed ? "" : "No fresh validated quote at signal creation",
+    triggerBarCloseAt: sig.trigger?.barCloseTimestampMs ?? null,
     exitPrice:  null,
     outcome,
     status,
@@ -6586,9 +7090,11 @@ async function tlogAddEntry(sig, inputs, prob) {
     volLabel:   vol.volLabel,
     volClass:   vol.volClass,
     regime:     document.getElementById("regimeLabel")?.textContent || "—",
-    ivRank:     inputs.ivRank,
+    ivRank:     null, // legacy field retained for old logs; actual option IVR is not available
+    vixPercentile: inputs.vixPercentile ?? null,
     vix:        inputs.vix,
-    pcr:        inputs.pcr,
+    pcr:        inputs.pcrIsReal ? inputs.pcr : null,
+    pcrIsReal:  !!inputs.pcrIsReal,
     spot:       inputs.spot,
     notes:      waitReason ? `⏳ ${waitReason}` : "",
   };
@@ -6608,6 +7114,28 @@ async function syncCurrentSignalLogTargets(sig) {
   if (!entry || entry.entryTaken || entry.status === "OPEN" || entry.status === "CLOSED") return;
   if (entry.status !== "SIGNAL" && entry.status !== "WATCH") return;
 
+  const wasQuoteWait = /quote|NSE|option quality|expected-move|grade|paper-only/i.test(String(entry.waitReason || ""));
+  const entryStillValid = (!entry.expiresAt || Number(entry.expiresAt) > Date.now()) &&
+    (!sig.expiresAt || Number(sig.expiresAt) > Date.now());
+  const qualityPassed = sig.optionQ?.ok === true && Number(sig.expMove?.daily) > 0 &&
+    sig.emRatio != null && Number.isFinite(Number(sig.emRatio)) && Number(sig.emRatio) <= 1.2;
+  const gradePassed = Number.isFinite(Number(sig.prob?.score)) && Number(sig.prob.score) >= 6;
+  if (entry.status === "SIGNAL" && (!sig.actionable || !signalHasFreshOptionQuote(sig) || !qualityPassed || !gradePassed)) {
+    entry.status = "WATCH"; entry.outcome = "WATCH";
+    entry.waitReason = sig.waitReason || (!signalHasFreshOptionQuote(sig)
+      ? "Waiting for a fresh validated NSE option quote"
+      : !qualityPassed ? "Option quality / expected-move gate not passed"
+      : !gradePassed ? "Setup grade fell below B (6/10). Paper-only until a fresh re-grade passes."
+      : "Strategy trigger no longer valid");
+    entry.expiresAt = sig.expiresAt || entry.expiresAt || (Date.now() + SIGNAL_VALIDITY_MIN * 60000);
+  }
+  if (entry.status === "WATCH" && wasQuoteWait && entryStillValid && sig.baseActionable && sig.actionable &&
+      signalHasFreshOptionQuote(sig) && qualityPassed && Number(sig.prob?.score) >= 6 && !getOpenPosition() && !getActiveSignal()) {
+    entry.status = "SIGNAL";
+    entry.outcome = "SIGNAL";
+    entry.waitReason = null;
+    entry.expiresAt = sig.expiresAt || (Date.now() + SIGNAL_VALIDITY_MIN * 60000);
+  }
   entry.entryPrice   = entry.plannedEntry = sig.entryMid;
   entry.entrySource  = sig.entryLive ? "NSE planned" : entry.entrySource;
   entry.quoteTs      = sig.liveQuoteTs || sig.quoteTs || entry.quoteTs;
@@ -6620,9 +7148,104 @@ async function syncCurrentSignalLogTargets(sig) {
   entry.t3Spot       = sig.t3Spot ?? entry.t3Spot;
   entry.targetBasis  = sig.targetBasis ?? entry.targetBasis;
   entry.dailyEM      = sig.dailyEM ?? entry.dailyEM;
+  entry.emRatio       = sig.emRatio ?? entry.emRatio;
+  entry.score         = sig.prob?.score ?? entry.score;
+  entry.scoreLabel    = sig.prob?.label ?? entry.scoreLabel;
+  entry.optionQualityOk = sig.optionQ?.ok ?? entry.optionQualityOk;
+  entry.optionQualitySummary = sig.optionQ?.summary ?? entry.optionQualitySummary;
+  entry.quoteValidatedAt = signalHasFreshOptionQuote(sig) ? Date.now() : entry.quoteValidatedAt;
+  entry.quoteCheckedAt = Date.now();
+  entry.quoteError = signalHasFreshOptionQuote(sig) ? "" : (sig.quoteValidation?.reason || "NSE quote not validated");
   entry.rr           = sig.prob?.rr ?? entry.rr;
   tlogLocalWrite(tlogEntries);
   renderTlog();
+}
+
+async function validateLiveEntryStrategy(entry) {
+  try {
+    const expiry = getTargetExpiry();
+    const event = getEventRisk();
+    const noTrade = getNoTradeWindow(expiry, event);
+    if (noTrade.hard || noTrade.penalty) {
+      return { ok: false, reason: `Current entry window is blocked: ${noTrade.label} — ${noTrade.reason}` };
+    }
+
+    const rows = await getAllIndices(0);
+    const nRow = findIndex(rows, "NIFTY 50");
+    const vRow = findIndex(rows, "INDIA VIX");
+    const nseTs = parseNseTimestamp(_allIndicesTimestamp);
+    const nseAge = nseTs ? Date.now() - nseTs.getTime() : Infinity;
+    if (!nseTs || !nseQuoteIsToday(_allIndicesTimestamp) || nseAge < -30000 || nseAge > 3 * 60000) {
+      return { ok: false, reason: "Fresh NSE index snapshot unavailable at entry. Do not use the earlier signal snapshot." };
+    }
+    const spot = Number(nRow?.last), prevClose = Number(nRow?.previousClose);
+    const dayOpen = Number(nRow?.open), vix = Number(vRow?.last);
+    if (!(spot > 0 && prevClose > 0 && dayOpen > 0 && vix > 0)) {
+      return { ok: false, reason: "NSE NIFTY spot, previous close, open or India VIX is missing." };
+    }
+    const breadthAgeMs = Date.now() - Number(advanceDeclineState?.fetchedAt);
+    if (!advanceDeclineState?.signalEligible || !Number.isFinite(breadthAgeMs) || breadthAgeMs < 0 || breadthAgeMs > 10 * 60000) {
+      return { ok: false, reason: "Fresh NSE NIFTY 100 breadth is unavailable. NIFTY 50 fallback is display-only." };
+    }
+    const breadthPct = Number(advanceDeclineState.breadthPct);
+    if (!Number.isFinite(breadthPct) || breadthPct < 0 || breadthPct > 100) {
+      return { ok: false, reason: "NSE breadth data is invalid." };
+    }
+
+    const [ictx, trigger] = await Promise.all([
+      getIntradayContext(0).catch(() => null),
+      getTriggerContext(0).catch(() => null),
+    ]);
+    const ictxAge = Number(ictx?.latest15AgeMin) + Math.max(0, Date.now() - _ictxTs) / 60000;
+    const triggerAge = Number(trigger?.latestBarAgeMin) + Math.max(0, Date.now() - _trigTs) / 60000;
+    if (!ictx?.available || !Number.isFinite(ictxAge) || ictxAge > 25) {
+      return { ok: false, reason: "Fresh 15-minute VWAP/context data is unavailable at entry." };
+    }
+    if (!trigger?.available || !Number.isFinite(triggerAge) || triggerAge > 10) {
+      return { ok: false, reason: "Fresh completed 5-minute trigger data is unavailable at entry." };
+    }
+    const trend = trendState(spot, ictx);
+    const liveTrigger = triggerFor(entry.strikeType, trend, trigger);
+    const triggerCloseAt = Number(liveTrigger?.barCloseTimestampMs);
+    const triggerCloseAge = triggerCloseAt > 0 ? Date.now() - triggerCloseAt : Infinity;
+    if (!liveTrigger?.ok || !Number.isFinite(triggerCloseAge) || triggerCloseAge < -30000 || triggerCloseAge > 10 * 60000) {
+      return { ok: false, reason: `Current ${entry.strikeType} five-minute trigger is no longer valid: ${liveTrigger?.reason || "missing confirmation"}.` };
+    }
+
+    const pcrIsReal = isFreshPcrForExpiry(pcrSignalState, expiry);
+    const pcr = pcrIsReal ? Number(pcrSignalState.value) : 1.0;
+
+    const priorVixPercentile = currentSignalInputs?.vixPercentile;
+    let vixPercentile = priorVixPercentile != null && Number.isFinite(Number(priorVixPercentile))
+      ? Number(priorVixPercentile) : null;
+    try {
+      const dv = await yahooChart("^INDIAVIX", "1y", "1d");
+      const closes = dv?.chart?.result?.[0]?.indicators?.quote?.[0]?.close || [];
+      const validCloses = positiveFiniteSeries(closes);
+      if (validCloses.length > 20) vixPercentile = Math.round(validCloses.filter(v => Number(v) < vix).length / validCloses.length * 100);
+    } catch {}
+
+    const volData = await computeVolumeConfirmation(ictx);
+    const srLevels = await computeSRLevels(spot);
+    const sr = getSRContext(spot, srLevels);
+    const dayChg = spot - prevClose;
+    const dayChgPct = dayChg / prevClose * 100;
+    const gapPct = (dayOpen - prevClose) / prevClose * 100;
+    const dayType = classifyDayType(ictx, expiry);
+    const inputs = {
+      spot, prevClose, dayChg, dayChgPct, vix, vixPercentile, pcr, pcrIsReal,
+      adRatio: advanceDeclineState.adRatio, breadthPct, gapPct, ivRank: null,
+      srScorePenalty: sr.srScorePenalty, volScore: volData.volScore, volLabel: volData.volLabel,
+      trend, trigger, dayType, sr, srLevels, event, noTrade,
+    };
+    const freshSignal = computeSignal(inputs);
+    if (freshSignal.type !== entry.strikeType || freshSignal.actionable !== true) {
+      return { ok: false, reason: `Current strategy no longer confirms ${entry.strikeType}: ${freshSignal.waitReason || freshSignal.warnings?.slice(-1)[0] || freshSignal.direction}.` };
+    }
+    return { ok: true, spot, inputs, signal: freshSignal, triggerCloseAt };
+  } catch (err) {
+    return { ok: false, reason: `Live strategy re-check failed: ${err?.message || "market data unavailable"}` };
+  }
 }
 
 async function tlogConfirmEntry(id, price) {
@@ -6630,7 +7253,16 @@ async function tlogConfirmEntry(id, price) {
   if (!entry) return false;
   normalizeTlogStatus(entry);
   if (entry.status === "OPEN") return true;
-  if (entry.status === "SIGNAL" && entry.expiresAt && entry.expiresAt < Date.now()) {
+  if (entry.status !== "SIGNAL") {
+    alert(entry.waitReason || "This log entry is watch-only and cannot be taken.");
+    return false;
+  }
+  if (!Number.isFinite(Number(entry.score)) || Number(entry.score) < 6) {
+    entry.status = "WATCH"; entry.outcome = "WATCH";
+    entry.waitReason = "Setup grade below B (6/10). C/D grades are paper-only.";
+    renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+  }
+  if (entry.expiresAt && entry.expiresAt < Date.now()) {
     entry.status = "EXPIRED";
     entry.outcome = "MISSED";
     entry.waitReason = "15-minute entry window expired — scrapped";
@@ -6646,6 +7278,129 @@ async function tlogConfirmEntry(id, price) {
   }
   const px = parseFloat(price);
   if (!(px > 0)) return false;
+
+  // Re-run the directional strategy at the moment of execution. A signal is
+  // not a standing instruction: trend, breadth, trigger and no-trade rules
+  // must still agree with the original option side.
+  const strategyNow = await validateLiveEntryStrategy(entry);
+  if (!strategyNow.ok) {
+    entry.status = "WATCH"; entry.outcome = "WATCH";
+    entry.waitReason = `Entry blocked by live strategy re-check: ${strategyNow.reason}`;
+    renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+  }
+
+  // Final server-data check at the moment of execution. This protects the
+  // trading-log Take button as well as the main signal confirmation button.
+  try {
+    const spotForQuote = Number(strategyNow.spot) || 0;
+    const bundle = await fetchOptionQuoteBundle(entry.strikeValue, entry.strikeType, spotForQuote, 5000);
+    const liveLeg = normalizeOptionLeg(bundle?.requested, entry.strikeValue, entry.strikeType, getTargetExpiry(), bundle?.chainTimestamp);
+    const check = validateNseOptionQuote(liveLeg, entry.strikeValue, entry.strikeType, 120000);
+    if (!check.ok) {
+      entry.status = "WATCH";
+      entry.outcome = "WATCH";
+      entry.waitReason = `Entry blocked at execution: NSE option quote validation failed: ${check.reason || "fresh quote unavailable"}`;
+      entry.quoteTs = liveLeg?.chainTimestamp || entry.quoteTs || null;
+      renderTlog();
+      await tlogSaveAll();
+      alert(entry.waitReason);
+      return false;
+    }
+    entry.quoteTs = liveLeg.chainTimestamp || entry.quoteTs || null;
+    const triggerAgeMs = Date.now() - Number(strategyNow.triggerCloseAt);
+    if (!Number.isFinite(triggerAgeMs) || triggerAgeMs < -30000 || triggerAgeMs > 10 * 60000) {
+      entry.status = "WATCH"; entry.outcome = "WATCH";
+      entry.waitReason = "Entry blocked: the current five-minute confirmation candle is stale or missing.";
+      renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+    }
+    entry.triggerBarCloseAt = strategyNow.triggerCloseAt;
+    entry.spot = strategyNow.spot;
+    entry.vix = strategyNow.inputs.vix;
+    entry.vixPercentile = strategyNow.inputs.vixPercentile;
+    entry.pcr = strategyNow.inputs.pcrIsReal ? strategyNow.inputs.pcr : null;
+    entry.pcrIsReal = !!strategyNow.inputs.pcrIsReal;
+    const liveQuality = assessOptionQuality(liveLeg, spotForQuote, getTargetExpiry().daysToExpiry);
+    if (!liveQuality.ok) {
+      entry.status = "WATCH"; entry.outcome = "WATCH";
+      entry.optionQualityOk = false; entry.optionQualitySummary = liveQuality.summary;
+      entry.waitReason = `Entry blocked by option quality: ${liveQuality.summary}`;
+      renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+    }
+    let freshEM = null;
+    try { freshEM = await fetchExpectedMove(spotForQuote, getTargetExpiry(), bundle); } catch {}
+    if (!(Number(freshEM?.daily) > 0)) {
+      entry.status = "WATCH"; entry.outcome = "WATCH";
+      entry.waitReason = "Entry blocked: fresh ATM straddle expected-move data is unavailable.";
+      renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+    }
+    const dailyEM = Number(freshEM.daily);
+    const t1Spot = Number(entry.t1Spot);
+    const targetMove = entry.strikeType === "CE" ? t1Spot - spotForQuote
+      : entry.strikeType === "PE" ? spotForQuote - t1Spot : -Infinity;
+    if (!(targetMove > 0)) {
+      entry.status = "WATCH"; entry.outcome = "WATCH";
+      entry.waitReason = "Entry blocked: the planned T1 index target has already been reached, is behind spot, or is missing. Wait for a fresh setup.";
+      renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+    }
+    const emRatio = dailyEM > 0 ? targetMove / dailyEM : Infinity;
+    if (!(emRatio <= 1.2)) {
+      entry.status = "WATCH"; entry.outcome = "WATCH";
+      entry.waitReason = `Entry blocked: T1 expected-move ratio ${Number.isFinite(emRatio) ? emRatio.toFixed(2) + "×" : "unavailable"} exceeds 1.20× or target data is missing.`;
+      renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+    }
+    const gradeSignal = {
+      ...strategyNow.signal,
+      type: entry.strikeType,
+      direction: entry.strikeType === "CE" ? "BUY CE" : "BUY PE",
+      actionable: true,
+      primaryStrike: entry.strikeValue,
+      entryMid: px,
+      slPrice: Number(entry.slPrice),
+      t1Spot,
+      optionQ: { delta: liveQuality.delta },
+      expiry: getTargetExpiry(),
+    };
+    const actualRR = computeTradeRR(gradeSignal, strategyNow.inputs);
+    if (!(Number.isFinite(actualRR) && actualRR >= 1)) {
+      entry.status = "WATCH"; entry.outcome = "WATCH";
+      entry.actualRR = Number.isFinite(actualRR) ? +actualRR.toFixed(2) : null;
+      entry.waitReason = `Entry blocked: live directional reward/risk is ${Number.isFinite(actualRR) ? actualRR.toFixed(2) : "unavailable"}, below the minimum 1.00.`;
+      renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+    }
+    const liveGrade = computeSetupQuality(gradeSignal, strategyNow.inputs, {
+      trend: strategyNow.inputs.trend, dte: getTargetExpiry().daysToExpiry, rr: actualRR,
+      event: strategyNow.inputs.event, option: liveQuality, emRatio,
+      sr: strategyNow.inputs.sr, noTrade: strategyNow.inputs.noTrade,
+      triggerVolZ: strategyNow.signal.trigger?.volZ,
+    });
+    if (liveGrade.score < 6) {
+      entry.status = "WATCH"; entry.outcome = "WATCH";
+      entry.score = liveGrade.score; entry.scoreLabel = liveGrade.label;
+      entry.actualRR = +actualRR.toFixed(2);
+      entry.waitReason = `Entry blocked: current setup has fallen to ${liveGrade.score}/10 (${liveGrade.label}). Minimum executable grade is B (6/10).`;
+      renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+    }
+    entry.optionQualityOk = true; entry.optionQualitySummary = liveQuality.summary;
+    entry.emRatio = +emRatio.toFixed(2);
+    entry.actualRR = +actualRR.toFixed(2);
+    entry.score = liveGrade.score; entry.scoreLabel = liveGrade.label;
+    entry.rr = +actualRR.toFixed(2);
+    entry.quoteValidatedAt = Date.now(); entry.quoteCheckedAt = Date.now(); entry.quoteError = "";
+    const maxAcceptableBuy = Number(liveLeg.ask) * 1.05;
+    if (Number.isFinite(maxAcceptableBuy) && maxAcceptableBuy > 0 && px > maxAcceptableBuy) {
+      entry.status = "WATCH"; entry.outcome = "WATCH";
+      entry.waitReason = `Entry price ₹${px.toFixed(2)} exceeds 5% above current NSE ask ₹${Number(liveLeg.ask).toFixed(2)}. Do not chase.`;
+      renderTlog(); await tlogSaveAll(); alert(entry.waitReason); return false;
+    }
+  } catch (quoteError) {
+    entry.status = "WATCH";
+    entry.outcome = "WATCH";
+    entry.waitReason = `Entry blocked: live NSE quote check failed (${quoteError.message || "network error"})`;
+    renderTlog();
+    await tlogSaveAll();
+    alert(entry.waitReason);
+    return false;
+  }
 
   // Planned levels are frozen here. The fill changes P&L and actual R:R,
   // but never recalculates the stop or targets.
@@ -6665,6 +7420,9 @@ async function tlogConfirmEntry(id, price) {
   entry.entrySource = "manual fill";
   entry.quoteTs = currentSignal?.liveQuoteTs || currentSignal?.quoteTs || entry.quoteTs || "";
   entry.entryTaken  = true;
+  entry.needsManualClose = false;
+  entry.exitDueReason = "";
+  entry.quoteError = "";
   entry.status      = "OPEN";
   entry.outcome     = "PENDING";
   entry.entryAt     = Date.now();
@@ -6724,15 +7482,16 @@ function renderOpenPosition() {
   const pnlPct = px && open.entryPrice ? (px - open.entryPrice) / open.entryPrice * 100 : null;
   const color = pnlPct == null ? "var(--muted)" : pnlPct >= 0 ? "#22c55e" : "#ef4444";
   const ageMin = open.entryAt ? Math.round((Date.now() - open.entryAt) / 60000) : null;
-  const partials = (open.partials || []).map(p => `T${p.weight === 0.5 ? 1 : 2} @ ₹${p.price}`).join(" · ") || "none";
+  const partials = (open.partials || []).map(p => `T${p.weight === 0.5 ? 1 : 2} @ ₹${Number(p.price) || 0}`).join(" · ") || "none";
   const qmeta = openQuoteMeta(open);
+  const liveQuoteReady = !!(open.quoteValidatedAt && Date.now() - Number(open.quoteValidatedAt) <= 120000 && !open.quoteError && !open.needsManualClose);
 
   el.className = "open-pos" + (pnlPct < 0 ? " loss" : "");
   el.style.display = "block";
   el.innerHTML = `
     <div class="open-pos-head">
-      <div class="open-pos-title">🟢 OPEN POSITION · ${open.direction} ${open.strike || ""}</div>
-      <div style="font-size:0.7rem;color:var(--muted2)">${open.entrySource || ""}${ageMin != null ? ` · ${ageMin} min held` : ""}</div>
+      <div class="open-pos-title">🟢 OPEN POSITION · ${escHtml(open.direction)} ${escHtml(open.strike || "")}</div>
+      <div style="font-size:0.7rem;color:var(--muted2)">${escHtml(open.entrySource || "")}${ageMin != null ? ` · ${ageMin} min held` : ""}</div>
     </div>
     <div class="open-pos-grid">
       <div class="open-pos-cell"><div class="k">Entry</div><div class="v">₹${open.entryPrice}</div></div>
@@ -6744,9 +7503,12 @@ function renderOpenPosition() {
       <div class="open-pos-cell"><div class="k">Partials</div><div class="v" id="openPosPartials" style="font-size:0.68rem">${partials}</div></div>
       <div class="open-pos-cell"><div class="k">Planned entry</div><div class="v">₹${open.plannedEntry ?? "—"}</div></div>
     </div>
+    <div style="font-size:0.62rem;line-height:1.5;color:${open.needsManualClose || open.exitDueReason ? "#f59e0b" : "var(--muted2)"};margin-top:7px">
+      ${open.needsManualClose ? "⚠ Previous-session position: no real exit is recorded. Enter the actual broker/settlement exit price below; last quote is not treated as a completed trade." : open.exitDueReason ? `⚠ ${escHtml(open.exitDueReason)}. Quote unavailable: place/manage the exit with your broker and record the actual fill.` : "Tracking only: this dashboard does not send broker orders or execute stop-loss/target exits. Record actual fills manually; automatic target/SL touches are simulated marks."}
+    </div>
     <div class="open-pos-actions" style="margin-top:7px">
-      <button class="tlog-take-btn" id="openPosCloseLiveBtn" onclick="tlogCloseLive(${open.id})">Close at live (₹${px ?? "—"})</button>
-      <input type="number" step="0.05" placeholder="Exit ₹" onchange="tlogUpdateExit(${open.id}, this.value)">
+      <button class="tlog-take-btn" id="openPosCloseLiveBtn" onclick="tlogCloseLive(${open.id})" ${liveQuoteReady ? "" : "disabled"} title="${liveQuoteReady ? "Uses a fresh validated NSE option quote" : "Live close disabled: waiting for a fresh validated NSE quote"}">Close at live (₹${px ?? "—"})</button>
+      <input type="number" min="0" step="0.05" placeholder="Actual exit ₹" onchange="tlogUpdateExit(${open.id}, this.value)">
       <span style="font-size:0.62rem;color:var(--muted)">Time stop 120 min or 15:15 IST · planned levels frozen; active SL moves to cost after +15% MFE, then trails</span>
     </div>`;
 }
@@ -6762,7 +7524,8 @@ function updateOpenPositionLive(open) {
 
   const liveEl = document.getElementById("openPosLive");
   if (liveEl) {
-    liveEl.innerHTML = `₹${px ?? "—"}${qmeta.quoteLabel ? `<div style="font-size:0.55rem;color:${qmeta.quoteColor}" title="NSE option-chain timestamp">${qmeta.quoteLabel}</div>` : ""}`;
+    const warning = open.quoteError ? `<div style="font-size:0.58rem;color:#f59e0b">Quote unverified · tracking paused: ${escHtml(open.quoteError)}</div>` : "";
+    liveEl.innerHTML = `₹${px ?? "—"}${qmeta.quoteLabel ? `<div style="font-size:0.55rem;color:${qmeta.quoteColor}" title="NSE option-chain timestamp">${qmeta.quoteLabel}</div>` : ""}${warning}`;
   }
   const pnlEl = document.getElementById("openPosPnl");
   if (pnlEl) {
@@ -6771,15 +7534,22 @@ function updateOpenPositionLive(open) {
   }
   const mfeEl = document.getElementById("openPosMfeMae");
   if (mfeEl) mfeEl.textContent = `₹${open.mfe || "—"} / ₹${open.mae || "—"}`;
+  const liveNote = document.getElementById("openPosLive");
+  if (liveNote && open.quoteError) liveNote.title = `Position tracking paused: ${open.quoteError}`;
   const closeBtn = document.getElementById("openPosCloseLiveBtn");
-  if (closeBtn) closeBtn.textContent = `Close at live (₹${px ?? "—"})`;
+  if (closeBtn) {
+    const liveQuoteReady = !!(open.quoteValidatedAt && Date.now() - Number(open.quoteValidatedAt) <= 120000 && !open.quoteError && !open.needsManualClose);
+    closeBtn.textContent = `Close at live (₹${px ?? "—"})`;
+    closeBtn.disabled = !liveQuoteReady;
+    closeBtn.title = liveQuoteReady ? "Uses a fresh validated NSE option quote" : `Live close disabled: ${open.quoteError || "waiting for a fresh validated NSE quote"}`;
+  }
 }
 
 async function tlogClosePosition(id, exitPrice, reason) {
   const entry = tlogEntries.find(e => e.id === id);
   if (!entry || !entry.entryPrice) return;
-  const px = parseFloat(exitPrice);
-  if (!(px > 0)) return;
+  const px = Number(exitPrice);
+  if (!Number.isFinite(px) || px < 0) return;
 
   const parts = entry.partials || [];
   const used = parts.reduce((s, p) => s + (p.weight || 0), 0);
@@ -6790,10 +7560,20 @@ async function tlogClosePosition(id, exitPrice, reason) {
   entry.exitPrice  = +px.toFixed(2);
   entry.exitAt     = Date.now();
   entry.exitReason = reason || "MANUAL";
+  entry.exitSource = reason === "MANUAL" ? "USER-RECORDED"
+    : reason === "MANUAL-LIVE" ? "USER-ACCEPTED-MARK" : "SIMULATED-MARK";
   entry.pnlPct     = +(total * 100).toFixed(2);
   entry.status     = "CLOSED";
   entry.outcome    = entry.pnlPct > 0 ? "WIN" : entry.pnlPct < 0 ? "LOSS" : "BREAKEVEN";
-  entry.notes      = (entry.notes ? entry.notes + " · " : "") + `Closed ${entry.exitReason} at ₹${entry.exitPrice}`;
+  entry.needsManualClose = false;
+  entry.quoteError = "";
+  entry.exitDueReason = "";
+  const exitNote = entry.exitSource === "SIMULATED-MARK"
+    ? "simulated quote trigger; no broker order was sent"
+    : entry.exitSource === "USER-ACCEPTED-MARK"
+      ? "user-accepted NSE quote mark; no broker order was sent"
+      : "user-entered exit price; broker fill not independently verified";
+  entry.notes = (entry.notes ? entry.notes + " · " : "") + `Closed ${entry.exitReason} at ₹${entry.exitPrice} (${exitNote})`;
 
   renderTlog();
   renderOpenPosition();
@@ -6804,8 +7584,13 @@ async function tlogClosePosition(id, exitPrice, reason) {
 async function tlogCloseLive(id) {
   const entry = tlogEntries.find(e => e.id === id);
   if (!entry) return;
+  if (!entry.quoteValidatedAt || Date.now() - entry.quoteValidatedAt > 120000 || entry.quoteError) {
+    alert("The last NSE option quote is not verified/fresh. Refresh the quote or enter your actual exit price manually.");
+    return;
+  }
   const px = entry.lastPrice || entry.entryPrice;
   if (!(px > 0)) { alert("No live price yet — enter the exit price manually."); return; }
+  if (!confirm(`Record ₹${Number(px).toFixed(2)} as a user-accepted NSE quote mark? This does NOT place a broker sell order or verify that you have exited. Confirm only after handling the real exit with your broker.`)) return;
   await tlogClosePosition(id, px, "MANUAL-LIVE");
 }
 
@@ -6835,7 +7620,7 @@ function tlogExpireSignals() {
   let changed = expireCurrentSignal();
   tlogEntries.forEach(e => {
     normalizeTlogStatus(e);
-    if (e.status === "SIGNAL" && e.expiresAt && e.expiresAt < now) {
+    if ((e.status === "SIGNAL" || (e.status === "WATCH" && /quote|NSE|option quality|expected-move|grade|paper-only/i.test(String(e.waitReason || "")))) && e.expiresAt && e.expiresAt < now) {
       e.status = "EXPIRED";
       e.outcome = "MISSED";
       e.waitReason = "15-minute entry window expired — scrapped";
@@ -6849,19 +7634,17 @@ function tlogExpireSignals() {
 }
 
 async function tlogSweepStalePositions() {
-  const today = new Date().toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});
+  const today = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" })).toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});
   let changed = false;
   tlogEntries.forEach(e => {
     normalizeTlogStatus(e);
-    if (e.status === "OPEN" && e.date && e.date !== today) {
-      const px = e.lastPrice || e.entryPrice;
-      e.exitPrice = px;
-      e.exitAt = Date.now();
-      e.exitReason = "STALE/EXPIRY";
-      e.pnlPct = e.entryPrice ? +(((px - e.entryPrice) / e.entryPrice) * 100).toFixed(2) : 0;
-      e.status = "CLOSED";
-      e.outcome = e.pnlPct > 0 ? "WIN" : e.pnlPct < 0 ? "LOSS" : "BREAKEVEN";
-      e.notes = (e.notes ? e.notes + " · " : "") + "Auto-closed stale position from a previous session";
+    if (e.status === "OPEN" && e.date && e.date !== today && !e.needsManualClose) {
+      // Do not invent an overnight exit or record a WIN/LOSS from yesterday's
+      // cached premium. Keep the position open until the user records the real exit.
+      e.needsManualClose = true;
+      e.exitDueReason = "Position carried beyond its intended intraday session";
+      e.quoteError = "Previous-session quote is not a verified exit. Tracking paused; record the actual broker fill or settlement price manually.";
+      e.notes = (e.notes ? e.notes + " · " : "") + "Needs manual exit reconciliation; no automatic P&L recorded from a stale quote";
       changed = true;
     }
   });
@@ -6869,6 +7652,7 @@ async function tlogSweepStalePositions() {
     tlogLocalWrite(tlogEntries);
     renderTlog();
     renderOpenPosition();
+    await tlogSaveAll();
   }
 }
 
@@ -6877,6 +7661,10 @@ async function trackOpenPosition() {
   if (_trackingPosition) return;
   const open = getOpenPosition();
   if (!open) return;
+  if (open.needsManualClose) {
+    updateOpenPositionLive(open);
+    return;
+  }
   if (!canRunSignalEngine()) return;
 
   _trackingPosition = true;
@@ -6888,8 +7676,23 @@ async function trackOpenPosition() {
       spot: getLiveSpotForQuotes() || open.spot || 0,
       maxAgeMs: 6000,
     });
-    if (!ep?.midPrice) return;
-
+    const quoteCheck = validateNseOptionQuote(ep, strike, type, 120000);
+    if (!quoteCheck.ok) {
+      const heldMin = open.entryAt ? (Date.now() - Number(open.entryAt)) / 60000 : 0;
+      const exitDue = _istMinsNow() >= HARD_EXIT_MINS
+        ? "15:15 hard-exit time reached"
+        : heldMin >= MAX_HOLD_MIN ? "120-minute maximum holding time reached" : "";
+      open.exitDueReason = exitDue;
+      open.quoteError = `${quoteCheck.reason || "NSE quote validation failed"}${exitDue ? `. ${exitDue}; actual broker exit must be handled manually until a fresh quote is available.` : ""}`;
+      open.quoteCheckedAt = Date.now();
+      tlogLocalWrite(tlogEntries);
+      updateOpenPositionLive(open);
+      return; // never move stops or close a position from a stale/invalid quote
+    }
+    open.quoteError = "";
+    open.exitDueReason = "";
+    open.quoteValidatedAt = Date.now();
+    open.quoteCheckedAt = open.quoteValidatedAt;
     const px = ep.midPrice;
     open.lastPrice = px;
     open.lastUpdate = Date.now();
@@ -6985,7 +7788,8 @@ async function reversalGuardTick() {
   if (!open) return;
   const type = open.strikeType || (String(open.strike).includes("PE") ? "PE" : "CE");
   const trig = await getTriggerContext(60000).catch(() => null);
-  if (!trig?.available || !(trig.vwap5 > 0)) return;
+  const triggerAgeAtDecision = Number(trig?.latestBarAgeMin) + Math.max(0, Date.now() - _trigTs) / 60000;
+  if (!trig?.available || !(trig.vwap5 > 0) || !Number.isFinite(triggerAgeAtDecision) || triggerAgeAtDecision > 10) return;
 
   const bullReclaim = trig.lastClose > trig.vwap5 &&
     trig.prevClose != null && trig.lastClose > trig.prevClose && trig.volZ >= 1.0;
@@ -7003,14 +7807,14 @@ async function reversalGuardTick() {
   }
 
   const px = open.lastPrice;
-  if (px > 0) {
+  if (px > 0 && open.quoteValidatedAt && Date.now() - open.quoteValidatedAt <= 120000 && !open.quoteError) {
     await tlogClosePosition(open.id, px, "REVERSAL-5M");
   }
 }
 
 async function tlogUpdateExit(id, exitPriceStr) {
-  const exitPrice = parseFloat(exitPriceStr);
-  if (!exitPrice || isNaN(exitPrice)) return;
+  const exitPrice = Number(exitPriceStr);
+  if (!Number.isFinite(exitPrice) || exitPrice < 0 || exitPriceStr === "") return;
   const entry = tlogEntries.find(e => e.id === id);
   if (!entry) return;
   normalizeTlogStatus(entry);
@@ -7050,14 +7854,14 @@ async function tlogSaveAll() {
 }
 
 function tlogExportCSV() {
-  const headers = ["Date","Time","Direction","Setup","Strike","Status","PlannedEntry","ActualEntry","Exit","P&L%","RMultiple","MFE","MAE","ExitReason","Outcome","Vol","VIX","IVR","PCR","Regime","Notes"];
+  const headers = ["Date","Time","Direction","Setup","Strike","Status","PlannedEntry","ActualEntry","Exit","P&L%","RMultiple","MFE","MAE","ExitReason","ExitSource","Outcome","Vol","VIX","VIXPercentile","PCR","Regime","Notes"];
   const rows = tlogEntries.map(e => {
     const pnl = e.pnlPct != null ? (+e.pnlPct).toFixed(1)
-      : (e.exitPrice && e.entryPrice ? ((e.exitPrice - e.entryPrice) / e.entryPrice * 100).toFixed(1) : "");
+      : (e.exitPrice != null && e.entryPrice > 0 ? ((e.exitPrice - e.entryPrice) / e.entryPrice * 100).toFixed(1) : "");
     const r = pnl !== "" ? (parseFloat(pnl) / 30).toFixed(2) : "";
     return [e.date, e.time, e.direction, e.score, e.strike, e.status,
             e.plannedEntry, e.entryPrice, e.exitPrice, pnl, r, e.mfe, e.mae, e.exitReason,
-            e.outcome, e.volLabel?.split("—")[0]?.trim(), e.vix, e.ivRank, e.pcr,
+            e.exitSource, e.outcome, e.volLabel?.split("—")[0]?.trim(), e.vix, e.vixPercentile, e.pcr,
             e.regime?.replace(/[^\w\s]/gu,""), e.notes
     ].map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(",");
   });
@@ -7083,7 +7887,7 @@ function addSignalLog(time, sig, inputs) {
     <span class="sig-log-dir" style="color:${dirColor}">${label}</span>
     <span style="color:${probColor};font-weight:700;font-size:0.75rem">${sig.prob?.score ?? "—"}/10</span>
     <span style="color:var(--muted2);font-size:0.68rem">${sig.confidence}</span>
-    <span class="sig-log-detail">${sig.primaryStrike ?? sig.atm} ${sig.type ?? ""} · VIX ${inputs.vix.toFixed(1)} · PCR ${inputs.pcr.toFixed(2)}${waiting ? " · " + escHtml(sig.waitReason || "not confirmed") : ""}</span>`;
+    <span class="sig-log-detail">${sig.primaryStrike ?? sig.atm} ${sig.type ?? ""} · VIX ${inputs.vix.toFixed(1)} · PCR ${inputs.pcrIsReal ? inputs.pcr.toFixed(2) + " (NSE OI)" : "N/A"}${waiting ? " · " + escHtml(sig.waitReason || "not confirmed") : ""}</span>`;
   const placeholder = logEl.querySelector("[style*='No signals']");
   if (placeholder) logEl.innerHTML = "";
   logEl.insertBefore(row, logEl.firstChild);
@@ -7138,6 +7942,26 @@ async function toggleNotifications() {
 
 // Shown when the market-data schedule is off. Existing signal/position data
 // stays visible; only the generation of a new signal is paused.
+function renderSignalCalendarHold(expiry) {
+  const message = `NSE holiday calendar is not verified beyond ${expiry.calendarThrough}. Update NSE_HOLIDAYS from the official ${expiry.targetDate.getFullYear()} calendar before generating expiry-based signals.`;
+  const card = document.getElementById("sigCard");
+  if (card) card.className = "signal-card wait";
+  const dir = document.getElementById("sigDirection");
+  if (dir) { dir.textContent = "⏳ CALENDAR NOT VERIFIED"; dir.style.color = "#f59e0b"; }
+  const sub = document.getElementById("sigSubtitle");
+  if (sub) sub.textContent = `${expiry.dateStr} is not verified against the published NSE holiday list.`;
+  const banner = document.getElementById("sigWaitBanner");
+  if (banner) { banner.style.display = "block"; banner.textContent = `⚠ ${message}`; }
+  const badge = document.getElementById("sigConfBadge");
+  if (badge) { badge.textContent = "● CALENDAR CHECK"; badge.className = "sig-confidence conf-medium"; }
+  ["sigEntryInput", "sigConfirmBtn", "sigUseLiveBtn"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = true;
+  });
+  const validity = document.getElementById("sigEntryValidity");
+  if (validity) validity.textContent = "BLOCKED — NSE holiday calendar not verified";
+}
+
 function renderSignalPaused() {
   const phase = getTrafficPhase();
   const banner = document.getElementById("sigWaitBanner");
@@ -7198,112 +8022,163 @@ function renderSignalIdle() {
 // Main signal runner — gathers all live data and computes signal
 // logEvent=false on page load (render only); true for scheduled signal minutes.
 async function runSignalEngine(force = false, logEvent = false) {
+  if (signalEngineBusy) return;
+  const expiryForSignal = getTargetExpiry();
+  if (!expiryForSignal.calendarComplete) {
+    renderSignalCalendarHold(expiryForSignal);
+    return;
+  }
   if (!canRunSignalEngine()) {
     if (force || !document.hidden) renderSignalPaused();
     return;
   }
-  if (!force && !isSignalTime()) return;
   if (!force && !getMarketSession().isTradingDay) return;
 
-  const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
-  const hhmm = now.getHours().toString().padStart(2,"0") + ":" + now.getMinutes().toString().padStart(2,"0");
-  if (logEvent) {
-    lastSignalTime = currentSignalSlot() || `${todayIST()}|${hhmm}`;
-    try { localStorage.setItem("marketDashboard.lastSignalSlot", lastSignalTime); } catch {}
+  const scheduledSlot = force ? null : currentSignalSlot();
+  if (!force && (!scheduledSlot || !isSignalTime())) return;
+
+  // Check the browser-tab capture window before marking this slot as used.
+  // A late-opened page must not borrow the whole day's historical candles and
+  // pretend it observed the opening session itself.
+  if (logEvent && scheduledSlot) {
+    const capture = getSignalCaptureReadiness(scheduledSlot);
+    if (!capture.ready) {
+      renderSignalDataNeeded(scheduledSlot, capture);
+      return;
+    }
   }
 
-  // Gather inputs — prefer exact NSE values, fall back to on-page values
+  signalEngineBusy = true;
   try {
-    let spot = 0, vix = 15, prevClose = 0, dayOpen = 0;
-    try {
-      const rows = await getAllIndices();
-      const nRow = findIndex(rows, "NIFTY 50");
-      const vRow = findIndex(rows, "INDIA VIX");
-      if (nRow) {
-        spot      = parseFloat(nRow.last) || 0;
-        prevClose = parseFloat(nRow.previousClose) || spot;
-        dayOpen   = parseFloat(nRow.open) || spot;
-      }
-      if (vRow) vix = parseFloat(vRow.last) || vix;
-    } catch {}
-
-    if (!(spot > 0)) {
-      const spotText = document.getElementById("price")?.textContent?.replace("₹","").replace(",","");
-      spot = parseFloat(spotText) || 0;
+    // Scheduled signals must use a fresh same-day NSE index snapshot. Do not
+    // score with stale DOM text, yesterday's close or a hard-coded VIX value.
+    const rows = await getAllIndices(30000);
+    const nRow = findIndex(rows, "NIFTY 50");
+    const vRow = findIndex(rows, "INDIA VIX");
+    const nseTs = parseNseTimestamp(_allIndicesTimestamp);
+    const nseAge = nseTs ? Date.now() - nseTs.getTime() : Infinity;
+    if (!nseTs || !nseQuoteIsToday(_allIndicesTimestamp) || nseAge < -30000 || nseAge > 3 * 60000) {
+      throw new Error("More data needed: current NSE index timestamp is missing, stale or not from today.");
     }
-    if (!(prevClose > 0)) prevClose = spot;
-    if (!(dayOpen > 0)) dayOpen = spot;
-    if (!(vix > 0)) vix = parseFloat(document.getElementById("idx-vix")?.textContent) || 15;
-    if (!(spot > 0)) throw new Error("no spot price yet");
+    const spot = Number(nRow?.last);
+    const prevClose = Number(nRow?.previousClose);
+    const dayOpen = Number(nRow?.open);
+    const vix = Number(vRow?.last);
+    if (!(spot > 0) || !(prevClose > 0) || !(dayOpen > 0) || !(vix > 0)) {
+      throw new Error("More data needed: NIFTY spot, previous close, open or India VIX is unavailable from NSE.");
+    }
+    if (!advanceDeclineState?.signalEligible || Date.now() - advanceDeclineState.fetchedAt > 10 * 60000) {
+      throw new Error("More data needed: fresh NSE NIFTY 100 breadth is unavailable. NIFTY 50 fallback is display-only for signal scoring.");
+    }
+    const adRatio = advanceDeclineState.adRatio;
+    const breadthPct = Number(advanceDeclineState.breadthPct);
+    if (!Number.isFinite(breadthPct) || breadthPct < 0 || breadthPct > 100) {
+      throw new Error("More data needed: invalid advance/decline breadth data.");
+    }
 
-    const pcrText   = document.getElementById("pcrValue")?.textContent;
-    const pcr       = parseFloat(pcrText) || 1.0;
-    const adRatioTx = document.getElementById("adRatio")?.textContent || "1.0";
-    const adRatio   = parseFloat(adRatioTx) || 1.0;
-    const breadthTx = document.getElementById("adBreadth")?.textContent || "50%";
-    const breadthPct= parseInt(breadthTx) || 50;
-
-    // Opening gap = today's open vs previous close (separate from intraday move)
+    const pcrIsReal = isFreshPcrForExpiry(pcrSignalState, getTargetExpiry());
+    const pcr = pcrIsReal ? +pcrSignalState.value : 1.0;
     const gapPct = prevClose > 0 ? ((dayOpen - prevClose) / prevClose * 100) : 0;
 
-    // VIX 52-week percentile / IV rank from 1y daily closes
-    let vixPercentile = 50;
-    let ivRank = 50;
+    let vixPercentile = null;
+    const ivRank = null; // no selected-option historical IV Rank data source exists
     try {
       const dv = await yahooChart("^INDIAVIX", "1y", "1d");
-      const vixCloses = (dv.chart.result[0].indicators.quote[0].close || []).filter(v => v != null);
+      const vixCloses = positiveFiniteSeries(dv.chart.result[0].indicators.quote[0].close || []);
       if (vixCloses.length > 20) {
-        const hi = Math.max(...vixCloses), lo = Math.min(...vixCloses);
-        ivRank = hi > lo ? Math.round((vix - lo) / (hi - lo) * 100) : 50;
-        ivRank = Math.min(100, Math.max(0, ivRank));
         vixPercentile = Math.round(vixCloses.filter(v => v < vix).length / vixCloses.length * 100);
         const siSmr = document.getElementById("si-smr");
         if (siSmr) {
-          siSmr.textContent = `IVR ${ivRank}%`;
-          siSmr.style.color = ivRank <= 40 ? "#22c55e" : ivRank <= 60 ? "#f59e0b" : "#ef4444";
+          siSmr.textContent = `VIX ${vixPercentile}th pct`;
+          siSmr.style.color = vixPercentile >= 75 ? "#ef4444" : vixPercentile <= 25 ? "#22c55e" : "#f59e0b";
         }
       }
     } catch {}
+    if (vixPercentile == null) {
+      const siSmr = document.getElementById("si-smr");
+      if (siSmr) siSmr.textContent = "N/A";
+    }
 
-    const dayChg    = spot - prevClose;
+    const dayChg = spot - prevClose;
     const dayChgPct = prevClose > 0 ? (dayChg / prevClose * 100) : 0;
-
-    // Compute intraday context (VWAP / PDH-PDL / same-time volume)
     const ictx = await getIntradayContext().catch(() => null);
     const volData = await computeVolumeConfirmation(ictx);
-    // Update UI volume rows
-    const siVol    = document.getElementById("si-vol");
+    const siVol = document.getElementById("si-vol");
     const siVolAvg = document.getElementById("si-volavg");
-    if (siVol)    siVol.textContent = volData.todayVolFmt;
+    if (siVol) siVol.textContent = volData.todayVolFmt;
     if (siVolAvg) {
       siVolAvg.innerHTML = volData.volLabel === "N/A"
         ? "—"
-        : `${(volData.volRatio*100).toFixed(0)}% of same-time avg <span class="vol-badge ${volData.volClass}">${volData.volLabel?.split("—")[1]?.trim() || ""}</span>`;
+        : `${(volData.volRatio * 100).toFixed(0)}% of same-time avg <span class="vol-badge ${volData.volClass}">${volData.volLabel?.split("—")[1]?.trim() || ""}</span>`;
     }
 
-    // Compute S/R levels and regime
-    const srLevels  = await computeSRLevels(spot);
-    const srCtx     = getSRContext(spot, srLevels);
+    const srLevels = await computeSRLevels(spot);
+    const srCtx = getSRContext(spot, srLevels);
     renderSRLevels(srLevels, spot, srCtx);
-
-    const regime    = classifyRegime(vix, ivRank, vixPercentile, dayChgPct, breadthPct);
+    const regime = classifyRegime(vix, vixPercentile, dayChgPct, breadthPct);
     renderRegime(regime);
-
-    // Trend filter + event risk (used by computeSignal and setup quality)
-    const trend     = trendState(spot, ictx);
+    const trend = trendState(spot, ictx);
     const eventRisk = getEventRisk();
-    // 5m confirmation + day-type classifier
-    const trigger   = await getTriggerContext().catch(() => null);
-    const dayType   = classifyDayType(ictx, getTargetExpiry());
+    const trigger = await getTriggerContext().catch(() => null);
+    const dayType = classifyDayType(ictx, getTargetExpiry());
 
-    const inputs = { spot, prevClose, dayChg, dayChgPct, vix, vixPercentile, pcr, adRatio, breadthPct, gapPct, ivRank, srScorePenalty: srCtx.srScorePenalty, volScore: volData.volScore, volLabel: volData.volLabel, trend, trigger, dayType, sr: srCtx, srLevels, event: eventRisk };
+    // The core strategy consumes 15m context for VWAP/day type and 5m bars for
+    // the entry trigger. If either feed is incomplete, publish a clear hold,
+    // not a directional signal based on partial or borrowed history.
+    if (logEvent && scheduledSlot) {
+      const capture = getSignalCaptureReadiness(scheduledSlot);
+      const m15 = ictx?.todayBars?.length || 0;
+      const m5 = trigger?.bars || 0;
+      const m15AgeAtDecision = Number(ictx?.latest15AgeMin) + Math.max(0, Date.now() - _ictxTs) / 60000;
+      const m5AgeAtDecision = Number(trigger?.latestBarAgeMin) + Math.max(0, Date.now() - _trigTs) / 60000;
+      const missing = [];
+      if (!ictx?.available || m15 < 4 || !Number.isFinite(m15AgeAtDecision) || m15AgeAtDecision > 25) {
+        missing.push(`15m context bars ${m15}/4${Number.isFinite(m15AgeAtDecision) ? ` · latest ${Math.round(m15AgeAtDecision)}m old` : ""}`);
+      }
+      if (!trigger?.available || m5 < 3 || !Number.isFinite(m5AgeAtDecision) || m5AgeAtDecision > 10) {
+        missing.push(`5m trigger bars ${m5}/3${Number.isFinite(m5AgeAtDecision) ? ` · latest ${Math.round(m5AgeAtDecision)}m old` : ""}`);
+      }
+      if (!capture.ready || missing.length) {
+        const blockedReadiness = missing.length
+          ? { ...capture, ready: false, reason: `More data needed: ${missing.join(", ")}.` }
+          : capture;
+        renderSignalDataNeeded(scheduledSlot, blockedReadiness);
+        return;
+      }
+      // A slow data response that arrives after this slot's retry window has
+      // closed is not allowed to generate a late signal.
+      if (currentSignalSlot() !== scheduledSlot) {
+        renderSignalDataNeeded(scheduledSlot, { ...capture, ready: false,
+          reason: "More data needed: the scheduled evaluation window elapsed while market data was loading." });
+        return;
+      }
+    }
+
+    const inputs = { spot, prevClose, dayChg, dayChgPct, vix, vixPercentile, pcr, pcrIsReal, adRatio, breadthPct, gapPct, ivRank: null, srScorePenalty: srCtx.srScorePenalty, volScore: volData.volScore, volLabel: volData.volLabel, trend, trigger, dayType, sr: srCtx, srLevels, event: eventRisk };
     const sig = computeSignal(inputs);
-    sig.slotKey = logEvent ? (lastSignalTime || currentSignalSlot()) : currentSignalSlot();
+    sig.slotKey = logEvent ? scheduledSlot : (currentSignalSlot() || null);
     sig.generatedAt = Date.now();
+    sig.displayUntil = sig.generatedAt + SIGNAL_DISPLAY_HOLD_MIN * 60000;
     sig.expiresAt = sig.generatedAt + SIGNAL_VALIDITY_MIN * 60000;
-    renderSignal(sig, inputs, logEvent);
 
-  } catch(e) { console.error("Signal engine error:", e); }
+    // Consume the slot only after all required data has been gathered and the
+    // signal has been built successfully. Failed fetches can retry in-window.
+    if (logEvent && scheduledSlot) {
+      lastSignalTime = scheduledSlot;
+      try { localStorage.setItem("marketDashboard.lastSignalSlot", lastSignalTime); } catch {}
+    }
+    renderSignal(sig, inputs, logEvent);
+  } catch (e) {
+    console.error("Signal engine error:", e);
+    if (logEvent && scheduledSlot) {
+      const capture = getSignalCaptureReadiness(scheduledSlot);
+      renderSignalDataNeeded(scheduledSlot, { ...capture, ready: false,
+        reason: "More data needed: one or more market-data feeds failed during this evaluation." },
+        "The scheduler will retry while the 5-minute slot window remains open.");
+    }
+  } finally {
+    signalEngineBusy = false;
+  }
 }
 
 // Init signal panel
@@ -7313,8 +8188,13 @@ function initSignalEngine() {
   const label  = expiry.isExpiryDay
     ? `⚡ Expiry Day → Next ${kind}: ${expiry.dateStr} (${expiry.daysToExpiry} trading days)`
     : `${kind} Expiry: ${expiry.dateStr} (${expiry.daysToExpiry} trading days)`;
-  document.getElementById("sigExpiryLabel").textContent = label;
+  document.getElementById("sigExpiryLabel").textContent = expiry.calendarComplete
+    ? label
+    : `${label} · ⚠ NSE ${expiry.targetDate.getFullYear()} holiday calendar not verified`;
+  if (!expiry.calendarComplete) renderSignalCalendarHold(expiry);
   document.getElementById("sigNextTime").textContent = getNextSignalTime();
+  updateSignalCaptureStatus();
+  updateSignalRetentionStatus();
   // Signal refresh and open-position tracking are scheduled by startIntervals()
   // so they pause outside market hours and when the tab is hidden.
   setInterval(tlogExpireSignals, 60000);
@@ -7432,9 +8312,9 @@ function startIntervals() {
   intervals.fii     = setInterval(trackedLoadFIIDII,       fiiMs);
   intervals.ann     = setInterval(trackedLoadAnnouncements, annMs);
   intervals.news    = setInterval(loadAllNews,             newsMs);
-  intervals.signal  = setInterval(() => runSignalEngine(false, true), 60000);
-  // Fast path: tiny quote refresh + open-position tracking. Full signal
-  // computation (S/R, score, targets) still runs once a minute.
+  intervals.signal  = setInterval(() => runSignalEngine(false, true), 15000);
+  // Fast path: tiny quote refresh + open-position tracking. The scheduled
+  // signal evaluator checks every 15s and runs only inside a due slot.
   intervals.track   = setInterval(fastQuoteTick, 15000);
   intervals.reversal = setInterval(reversalGuardTick, 5 * 60 * 1000);
   intervals.chart   = setInterval(() => loadNiftyChart(niftyChartRange), 5 * 60 * 1000);
@@ -7609,7 +8489,18 @@ async function updateEntryPriceFromNSE(sig, inputs) {
       bundle?.requested, sig.primaryStrike, sig.type,
       sig.expiry || getTargetExpiry(), bundle?.chainTimestamp
     );
-    if (!ep || !ep.midPrice) return;
+    const quoteCheck = validateNseOptionQuote(ep, sig.primaryStrike, sig.type, 120000);
+    if (!quoteCheck.ok) {
+      sig.quoteValidation = quoteCheck;
+      sig.entryLive = false;
+      blockSignalForQuote(sig, quoteCheck.reason || "valid live quote unavailable");
+      const note = document.getElementById("sigEntryNote");
+      if (note) note.textContent = `Black-Scholes ₹${sig.entryMid || "—"} is indicative only. Live NSE quote rejected: ${quoteCheck.reason}.`;
+      updateSignalEntryControls();
+      if (currentSignal === sig) persistSignalState(sig, inputs);
+      syncCurrentSignalLogTargets(sig).catch(() => {});
+      return;
+    }
 
     // Prefer the underlying value returned with the option quote. The cached
     // signal spot is from the scheduled slot and can be stale by the time the
@@ -7622,6 +8513,10 @@ async function updateEntryPriceFromNSE(sig, inputs) {
     sig.liveBid = ep.bid;
     sig.liveAsk = ep.ask;
     sig.liveQuoteTs = sig.quoteTs;
+    sig.quoteValidation = quoteCheck;
+    sig.quoteLeg = ep;
+    sig.entryLive = true;
+    sig.quoteGatePending = false;
     const quoteClock = sig.quoteTs ? formatNseQuoteClock(sig.quoteTs) : "";
 
     // Update entry price display with real data
@@ -7634,7 +8529,6 @@ async function updateEntryPriceFromNSE(sig, inputs) {
     // Store real entry/SL now; targets are rebuilt below with live delta + EM.
     sig.entryMid   = ep.midPrice;
     sig.slPrice    = ep.slPrice;
-    sig.entryLive  = true;
 
     // Prefill the editable fill with the live price unless the user is typing.
     const entryBox = document.getElementById("sigEntryInput");
@@ -7648,7 +8542,7 @@ async function updateEntryPriceFromNSE(sig, inputs) {
 
     let em = null;
     try { em = await fetchExpectedMove(liveSpot || inputs.spot, sig.expiry || getTargetExpiry(), bundle); } catch {}
-    if (em) sig.expMove = em;
+    sig.expMove = Number(em?.daily) > 0 ? em : null; // never reuse a prior ATM straddle when the current one is unavailable
 
     // Rebuild targets from S/R + expected move, now with the live option delta.
     const targetData = computeSignalTargets({
@@ -7702,14 +8596,15 @@ async function updateEntryPriceFromNSE(sig, inputs) {
     let gate = "";
     if (!q.ok) {
       gate = `Option quality blocks entry: ${q.summary}`;
+    } else if (!(Number(em?.daily) > 0)) {
+      gate = "Fresh ATM straddle expected-move data is unavailable — wait; estimated VIX move is display-only";
     } else if (sig.emRatio > 1.2) {
       gate = `T1 needs ${sig.emRatio.toFixed(2)}× the daily expected move — target unrealistic`;
     }
     if (gate) {
       sig.actionable = false;
-      if (!sig.waitReason?.includes(gate)) {
-        sig.waitReason = sig.waitReason ? `${sig.waitReason}; ${gate}` : gate;
-      }
+      sig.quoteGatePending = false;
+      sig.waitReason = gate;
       const card = document.getElementById("sigCard");
       if (card) card.className = "signal-card wait";
       const dir = document.getElementById("sigDirection");
@@ -7726,13 +8621,20 @@ async function updateEntryPriceFromNSE(sig, inputs) {
       if (confirm) confirm.disabled = true;
       const liveBtn = document.getElementById("sigUseLiveBtn");
       if (liveBtn) liveBtn.disabled = true;
+    } else if (sig.baseActionable) {
+      // Restore the original directional/trigger decision only after the live
+      // quote and option-quality checks have both passed.
+      sig.actionable = true;
+      sig.quoteGatePending = false;
+      sig.waitReason = sig.baseWaitReason || "";
+      sig.cardClass = sig.baseCardClass || sig.cardClass;
     }
 
     // Re-grade the setup now that R:R, option quality and expected move are live
     if (sig.probCtx) {
       sig.probCtx.rr = computeTradeRR(sig, inputs);
       sig.probCtx.option = q;
-      sig.probCtx.emRatio = sig.emRatio ?? null;
+      sig.probCtx.emRatio = Number(em?.daily) > 0 ? (sig.emRatio ?? null) : Infinity;
       const p = computeSetupQuality(sig, inputs, sig.probCtx);
       renderProbabilityScore(p);
       sig.prob = p;
@@ -7745,22 +8647,52 @@ async function updateEntryPriceFromNSE(sig, inputs) {
 
   } catch(e) {
     console.log("Real option price fetch failed:", e.message);
+    blockSignalForQuote(sig, `quote fetch failed (${e.message || "network error"})`);
+    updateSignalEntryControls();
+    if (currentSignal === sig) persistSignalState(sig, inputs);
+    syncCurrentSignalLogTargets(sig).catch(() => {});
   }
 }
 
 // Lightweight 15-second refresh: updates the displayed premium without
-// rebuilding SL/targets or re-grading. Only the full signal engine (every
-// 60 s) may recalculate planned levels.
+// rebuilding SL/targets or re-grading. Full scheduled strategy evaluations
+// run separately at their configured signal slots.
 async function refreshSignalLiveQuote(sig) {
   if (!sig?.type || !sig?.primaryStrike) return;
+  // A prior failed quote or failed option-quality/expected-move check needs
+  // the full pricing path, not only a price refresh. This lets WATCH recover
+  // when the exchange feed resumes with valid data.
+  if (!sig.optionQ || sig.optionQ.ok !== true || !(Number(sig.expMove?.daily) > 0) || sig.emRatio == null || sig.emRatio > 1.2 || sig.quoteGatePending) {
+    const lastFullCheck = Number(sig.lastFullQuoteCheckAt) || 0;
+    if (Date.now() - lastFullCheck < 30000) return;
+    sig.lastFullQuoteCheckAt = Date.now();
+    await updateEntryPriceFromNSE(sig, currentSignalInputs || { spot: getLiveSpotForQuotes() });
+    return;
+  }
   const spot = getLiveSpotForQuotes();
   const bundle = await fetchOptionQuoteBundle(sig.primaryStrike, sig.type, spot, 6000);
   const ep = normalizeOptionLeg(
     bundle?.requested, sig.primaryStrike, sig.type,
     sig.expiry || getTargetExpiry(), bundle?.chainTimestamp
   );
-  if (!ep) return;
+  const quoteCheck = validateNseOptionQuote(ep, sig.primaryStrike, sig.type, 120000);
+  if (!quoteCheck.ok) {
+    sig.quoteValidation = quoteCheck;
+    sig.entryLive = false;
+    blockSignalForQuote(sig, quoteCheck.reason || "live quote became invalid");
+    updateSignalEntryControls();
+    if (currentSignal === sig) persistSignalState(sig, currentSignalInputs);
+    return;
+  }
 
+  sig.quoteValidation = quoteCheck;
+  sig.quoteLeg = ep;
+  sig.entryLive = true;
+  sig.quoteGatePending = false;
+  if (sig.baseActionable && sig.optionQ?.ok && Number(sig.expMove?.daily) > 0 && !(sig.emRatio > 1.2)) {
+    sig.actionable = true;
+    sig.waitReason = sig.baseWaitReason || "";
+  }
   sig.liveMid = ep.midPrice;
   sig.liveBid = ep.bid;
   sig.liveAsk = ep.ask;
@@ -7772,6 +8704,11 @@ async function refreshSignalLiveQuote(sig) {
   const rangeEl = document.getElementById("sigEntryRange");
   if (rangeEl) {
     rangeEl.textContent = `Bid:₹${ep.bid} Ask:₹${ep.ask}${quoteClock ? " · NSE " + quoteClock : ""}`;
+  }
+  updateSignalEntryControls();
+  if (currentSignal === sig) {
+    persistSignalState(sig, currentSignalInputs);
+    syncCurrentSignalLogTargets(sig).catch(() => {});
   }
 }
 
@@ -7786,7 +8723,8 @@ async function fastQuoteTick() {
     if (open) jobs.push(trackOpenPosition());
     const sigExpired = !!sig?.expiresAt && Date.now() > +sig.expiresAt;
     if (!open && sig?.type && sig?.primaryStrike && !sig.entryLocked && !sigExpired) {
-      jobs.push(refreshSignalLiveQuote(sig));
+      if (!signalHasFreshOptionQuote(sig)) jobs.push(updateEntryPriceFromNSE(sig, currentSignalInputs || { spot: getLiveSpotForQuotes() }));
+      else jobs.push(refreshSignalLiveQuote(sig));
     }
     if (jobs.length) await Promise.allSettled(jobs);
   } finally {
@@ -7836,7 +8774,13 @@ function updateSignalEntryControls() {
     sig.waitReason = "15-minute entry window expired — scrapped";
     sig.cardClass = "wait";
   }
-  const actionable = sig.actionable !== false && !expired && !sig.entryLocked;
+  if (sig.baseActionable && !signalHasFreshOptionQuote(sig) && !expired && !sig.entryLocked) {
+    blockSignalForQuote(sig, "live NSE quote is missing or older than 120 seconds");
+  }
+  const gradeReady = Number.isFinite(Number(sig.prob?.score)) && Number(sig.prob.score) >= 6;
+  const optionReady = sig.optionQ?.ok === true && Number(sig.expMove?.daily) > 0 &&
+    sig.emRatio != null && Number.isFinite(Number(sig.emRatio)) && Number(sig.emRatio) <= 1.2;
+  const actionable = sig.actionable !== false && signalHasFreshOptionQuote(sig) && optionReady && gradeReady && !expired && !sig.entryLocked && !open;
   const input = document.getElementById("sigEntryInput");
   const confirm = document.getElementById("sigConfirmBtn");
   const live = document.getElementById("sigUseLiveBtn");
@@ -7856,10 +8800,31 @@ function updateSignalEntryControls() {
           ? "EXPIRED — not executable"
           : actionable
             ? `Valid ${SIGNAL_VALIDITY_MIN} min${until ? ` · until ${until}` : ""}`
-            : "WAIT — not executable";
+            : !gradeReady
+              ? "PAPER ONLY — setup grade below B"
+              : !optionReady
+                ? "WAIT — option quality / live ATM expected-move gate"
+                : "WAIT — not executable";
   }
-  // Keep the card's status in sync after the trading log loads or a fill is
-  // confirmed. A new actionable signal is watch-only while a position is open.
+  // Keep the card's status in sync after the trading log loads, a fresh quote
+  // arrives, or a fill is confirmed. A new signal is watch-only while a
+  // position is open.
+  if (!expired && actionable && !open && !sig.entryLocked) {
+    sig.cardClass = sig.baseCardClass || sig.cardClass;
+    const card = document.getElementById("sigCard");
+    const dir = document.getElementById("sigDirection");
+    const badge = document.getElementById("sigConfBadge");
+    const banner = document.getElementById("sigWaitBanner");
+    if (card) card.className = "signal-card " + sig.cardClass;
+    if (dir) { dir.textContent = `${sig.emoji} ${sig.direction}`; dir.style.color = sig.type === "CE" ? "#22c55e" : "#ef4444"; }
+    if (badge) { badge.textContent = "● " + sig.confidence + " CONFIDENCE"; badge.className = "sig-confidence " + sig.confClass; }
+    if (banner) { banner.style.display = "none"; banner.textContent = ""; }
+    const sub = document.getElementById("sigSubtitle");
+    if (sub) {
+      const until = sig.expiresAt ? new Date(+sig.expiresAt).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true }) : "";
+      sub.textContent = `Signal generated · entry valid ${SIGNAL_VALIDITY_MIN} min${until ? ` (until ${until})` : ""}`;
+    }
+  }
   if (!expired && sig.actionable !== false) {
     const dir = document.getElementById("sigDirection");
     const badge = document.getElementById("sigConfBadge");
@@ -7878,7 +8843,7 @@ function useLiveSignalEntry() {
   const sig = currentSignal;
   const px = sig?.liveMid || sig?.entryMid;
   if (!(px > 0)) return;
-  if (sig.actionable === false || sig.entryLocked || (sig.expiresAt && Date.now() > +sig.expiresAt)) return;
+  if (sig.actionable === false || !signalHasFreshOptionQuote(sig) || sig.entryLocked || (sig.expiresAt && Date.now() > +sig.expiresAt)) return;
   const input = document.getElementById("sigEntryInput");
   if (input) {
     input.value = px;
@@ -7903,6 +8868,25 @@ async function confirmSignalEntry() {
   if (sig.actionable === false) {
     alert("Wait-only signal: " + (sig.waitReason || "trigger not confirmed"));
     return;
+  }
+  if (!Number.isFinite(Number(sig.prob?.score)) || Number(sig.prob.score) < 6) {
+    alert("Setup grade below B (6/10). C/D grades are paper-only.");
+    return;
+  }
+  const triggerCloseAt = Number(sig.trigger?.barCloseTimestampMs);
+  const triggerAgeMs = triggerCloseAt > 0 ? Date.now() - triggerCloseAt : Infinity;
+  if (!Number.isFinite(triggerAgeMs) || triggerAgeMs < -30000 || triggerAgeMs > 10 * 60000) {
+    sig.actionable = false;
+    sig.waitReason = "5-minute confirmation candle is stale or missing. Wait for a fresh scheduled signal.";
+    updateSignalEntryControls(); persistSignalState(sig, inputs);
+    alert(sig.waitReason); return;
+  }
+  if (!signalHasFreshOptionQuote(sig)) {
+    await updateEntryPriceFromNSE(sig, inputs || { spot: getLiveSpotForQuotes() });
+    if (!signalHasFreshOptionQuote(sig) || sig.actionable === false) {
+      alert("Entry blocked. A fresh, valid NSE two-way option quote is not available yet.");
+      return;
+    }
   }
   if (getOpenPosition()) {
     alert("A position is already open. Close it before taking another.");
@@ -7959,7 +8943,7 @@ function setupDailyReset() {
       pcrHistory.smr = []; pcrHistory.colors = [];
       if (pcrChartInstance) pcrChartInstance.update();
       // Reset S/R cache
-      cachedSRLevels = null; cachedSRSpot = 0;
+      cachedSRLevels = null; cachedSRSpot = 0; cachedSRTs = 0; cachedSRDate = "";
       // Reset vol cache
       cachedVolData = null; cachedVolDate = null; cachedVolAt = 0;
       // Reset 52w high cache
@@ -7999,6 +8983,8 @@ applyTrafficSchedule("boot");
 trafficTick();
 
 setInterval(updateClock, 1000);
+setInterval(updateSignalRetentionStatus, 1000);
+setInterval(updateSignalCaptureStatus, 30000);
 setInterval(trafficTick, 30000);
 
 document.addEventListener("pointerdown", handleFirstUserInteraction, { passive: true });
@@ -8011,14 +8997,7 @@ window.addEventListener("focus", () => {
   applyTrafficSchedule("focus");
   trafficTick();
 });
-
 setupDailyReset();
-
-
-
-
-
-
 </script>
 </body>
 </html>

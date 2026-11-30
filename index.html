@@ -1,6 +1,6 @@
 <!DOCTYPE html>
 <!--
-  NSE Market Dashboard — audited build (29-Nov-2026)
+  NSE Market Dashboard — audited build (30-Nov-2026; MSCI rebalance context added)
   ─────────────────────────────────────────────────────────────────────
   • Expiry logic: NIFTY weekly = Tuesday, monthly = last Tuesday,
     if the Tuesday is an NSE holiday expiry moves to the PREVIOUS trading day.
@@ -504,6 +504,27 @@ body {
 }
 .news-item a:hover { color: var(--accent2); }
 .news-date { font-size: 0.68rem; color: var(--muted); margin-top: 3px; }
+
+/* ── MSCI REBALANCE EVENT ── */
+.msci-event {
+  margin: 12px 0 18px;
+  padding: 15px 17px;
+  border: 1px solid rgba(245,158,11,0.42);
+  border-left: 4px solid #f59e0b;
+  border-radius: 10px;
+  background: linear-gradient(110deg, rgba(245,158,11,0.09), var(--surface));
+  color: var(--text);
+}
+.msci-event-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+.msci-event-title { font-size:0.88rem; font-weight:800; letter-spacing:0.02em; }
+.msci-event-tag { font-size:0.64rem; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; padding:3px 8px; border-radius:5px; background:rgba(245,158,11,0.17); color:#fbbf24; }
+.msci-event-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.msci-event-block { min-width:0; padding:9px 10px; border-radius:7px; background:rgba(0,0,0,0.13); font-size:0.73rem; line-height:1.55; }
+.msci-event-block strong { display:block; margin-bottom:4px; color:var(--text); font-size:0.72rem; }
+.msci-event-note { margin-top:9px; color:var(--muted2); font-size:0.7rem; line-height:1.6; }
+.msci-event a { color:var(--accent2); text-decoration:none; }
+.msci-event a:hover { text-decoration:underline; }
+@media (max-width: 760px) { .msci-event-grid { grid-template-columns:1fr; } }
 
 /* ── CHART EMBED ── */
 .chart-frame {
@@ -1257,8 +1278,42 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
   <div class="index-card"><div class="idx-name">India VIX</div><div class="idx-price" id="idx-vix">—</div><div class="idx-change" id="idx-vix-c">—</div></div>
 </div>
 
+<!-- ── MSCI NOVEMBER 2026 REBALANCE ── -->
+<div class="msci-event" id="msciRebalanceEvent">
+  <div class="msci-event-head">
+    <div class="msci-event-title">MSCI November 2026 Rebalance</div>
+    <span class="msci-event-tag" id="msciEventStatus">Effective after close · 30 Nov 2026</span>
+  </div>
+  <div class="msci-event-grid">
+    <div class="msci-event-block">
+      <strong>Global Standard · new additions / deletion</strong>
+      <span style="color:var(--green)">Additions:</span> Coforge (~$630m), LIC (~$468m), Adani Green Energy (~$348m), Meesho (~$307m)<br>
+      <span style="color:var(--red)">Deletion:</span> PI Industries (~$119m estimated outflow)<br>
+      <span style="color:var(--muted2)">ICICI Prudential Life is separately shown as a deletion in the MSCI India Domestic public list. Index scope matters.</span>
+    </div>
+    <div class="msci-event-block">
+      <strong>Existing constituents · 11 expected weight increases</strong>
+      <span style="color:var(--green)">Groww / Billionbrains (~$97m), Lenskart (~$85m), JSW Steel (~$69m), Adani Energy Solutions (~$60m), Coal India (~$52m), Paytm (~$48m), Bharat Forge (~$24m), Oracle Financial Services (~$23m), Zydus Lifesciences (~$20m), Vedanta (~$20m), Bosch (~$10m).</span>
+    </div>
+    <div class="msci-event-block">
+      <strong>Existing constituents · 9 expected weight decreases</strong>
+      <span style="color:var(--red)">NTPC (~$97m), Eicher Motors (~$65m), Grasim (~$64m), REC (~$45m), HAL (~$44m), Cipla (~$38m), GAIL (~$36m), MRF (~$30m), Siemens India (~$10m).</span>
+    </div>
+    <div class="msci-event-block">
+      <strong>India Small Cap · additions / removals</strong>
+      <span style="color:var(--green)">11 additions:</span> Aequs, Apollo Micro Systems, AXISCADES, Diamond Power, E2E Networks, HUDCO, Molbio Diagnostics, PI Industries, SG Mart, Shadowfax and Viyash Scientific.<br>
+      <span style="color:var(--red)">29 deletions:</span> includes Coforge (~$97m estimated Small Cap outflow as it moves to Standard), HCC, Praj Industries, Happiest Minds, India Cements, Jupiter Wagons and others. Small Cap list changes are distinct from Standard Index additions/deletions.
+    </div>
+  </div>
+  <div class="msci-event-note">
+    <b>How to read the flow estimates:</b> Figures above are Nuvama Alternative & Quantitative Research estimates reported by Outlook Money, not confirmed fund orders. The four Standard additions total about $1.75bn estimated inflows; PI Industries has about $119m estimated outflow. Small Cap removals/additions should not be confused with a stock leaving MSCI altogether.
+    <br><b>Trading interpretation:</b> treat additions / weight increases as potential passive buying pressure and deletions / weight decreases as potential passive selling pressure. Actual price impact depends on pre-positioning, liquidity, free-float weights and market direction. Watch relative volume and closing-auction activity; do not use the flow list alone as a buy/sell signal. Keep the dashboard's existing 15:00 cutoff for fresh entries.
+    <br>Sources: <a href="https://msci.gcs-web.com/news-releases/news-release-details/msci-equity-indexes-november-2026-index-review" target="_blank" rel="noopener">MSCI November review</a> · <a href="https://www.msci.com/eqb/gimi/stddomindex/MSCI_Nov26_IndiaDom_PublicList.pdf" target="_blank" rel="noopener">MSCI India Domestic list</a> · <a href="https://www.msci.com/eqb/gimi/smallcapdom/MSCI_Nov26_SC_IndiaDom_PublicList.pdf" target="_blank" rel="noopener">MSCI India Domestic Small Cap list</a> · <a href="https://www.outlookmoney.com/invest/msci-november-2026-index-review-lic-coforge-meesho-adani-green-inflows-outflows" target="_blank" rel="noopener">Outlook Money / Nuvama stock-level estimates</a> · <a href="https://www.livemint.com/market/stock-market-news/msci-rejig-alert-adani-green-coforge-groww-ntpc-lic-among-stocks-to-see-action-on-monday-november-30-check-list-11795928001522.html" target="_blank" rel="noopener">Mint rebalance preview</a>.
+  </div>
+</div>
+
 <!-- ── MAIN GRID ROW 1 ── -->
-<div class="section-label">Markets & Sentiment</div>
+<div class="section-label">Markets &amp; Sentiment</div>
 <div class="grid-4">
 
   <!-- Global Markets -->
@@ -1673,7 +1728,7 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
   <div class="signal-next" style="flex-wrap:wrap">
     <span>Next signal check: <strong id="sigNextTime">—</strong></span>
     <span id="signalCaptureStatus" style="color:var(--muted2)">Data capture: waiting for the first fresh NSE quote</span>
-    <span id="signalRetentionStatus" style="color:var(--muted2)">Signal display: retained for 10 min after generation</span>
+    <span id="signalRetentionStatus" style="color:var(--muted2)">Signal display: retained until midnight IST; today's signals stay visible</span>
     <span id="signalSchedulerStatus" style="color:var(--muted2)">Signal engine: waiting for scheduled slot</span>
     <span style="color:var(--muted)">Slots: 10:30 · 11:15 · 12:00 · 12:30 · 13:30 · 14:30 IST · first slot needs 60m capture; later slots need 30m</span>
   </div>
@@ -1687,7 +1742,7 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
   <div class="tlog-header">
     <div>
       <div style="font-family:'Inter',sans-serif;font-size:0.8rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--accent)">📓 Trading Log</div>
-      <div style="font-size:0.68rem;color:var(--muted);margin-top:2px">Signals are valid for 15 min · one open trade at a time · planned SL/targets stay fixed when you edit your fill</div>
+      <div style="font-size:0.68rem;color:var(--muted);margin-top:2px">Entry validity remains 15 min · signal history stays visible all day · one open trade at a time</div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <div id="tlogStorageStatus" style="font-size:0.68rem;color:var(--muted)">Loading...</div>
@@ -3069,6 +3124,8 @@ async function ghLoadPCRHistory() {
   const today  = todayIST();
   const stored = existing.data;
   console.log(`PCR load (${existing.source}): stored.date=${stored.date}, today=${today}, points=${stored.points?.length}`);
+  // Old-date snapshots are rejected by the date check below. Do not suppress
+  // the current date merely because the midnight rollover marker is set.
 
   if (!stored.date || stored.date !== today || !stored.points?.length) {
     if (el) { el.textContent = `No data for today (${today}) yet`; el.style.color = "#64748b"; }
@@ -4210,10 +4267,18 @@ const SIGNAL_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 // A scheduled slot is retried briefly so a normal timer/network delay does not
 // cause it to be missed. The signal itself is still generated only once.
 const SIGNAL_SLOT_GRACE_MIN = 5;
-const SIGNAL_DISPLAY_HOLD_MIN = 10; // display pin, separate from 15m entry validity
+const SIGNAL_HISTORY_LS_KEY = "marketDashboard.signalHistory.v1";
+// Keep every generated signal visible until the IST calendar date changes.
+// This does not extend the separate 15-minute entry-validity window.
+function signalDisplayEndTs(dateKey = todayIST()) {
+  const [y, m, d] = String(dateKey).split("-").map(Number);
+  if (![y, m, d].every(Number.isFinite)) return Date.now();
+  // Midnight IST at the start of the following date = 18:30 UTC on this date.
+  return Date.UTC(y, m - 1, d, 18, 30, 0, 0);
+}
 
-// Capture is tab-session specific. sessionStorage survives a refresh in the
-// same tab, but a newly opened tab must collect its own live session data.
+// Capture is deliberately tab-session specific. A newly opened tab or device
+// must establish its own continuous fresh-quote observation window.
 const SIGNAL_CAPTURE_KEY = "marketDashboard.signalCapture.v2";
 const SIGNAL_CAPTURE_MAX_GAP_MS = 3 * 60 * 1000;
 const SIGNAL_CAPTURE_SAMPLE_EVERY_MS = 45 * 1000;
@@ -4340,17 +4405,21 @@ function updateSignalRetentionStatus() {
   const el = document.getElementById("signalRetentionStatus");
   if (!el) return;
   if (!currentSignal?.generatedAt) {
-    el.textContent = `Signal display: retained for ${SIGNAL_DISPLAY_HOLD_MIN} min after generation`;
+    if (Date.now() >= signalDisplayEndTs(todayIST())) {
+      el.textContent = "Trading session display complete · historical Trading Log entries retained";
+    } else {
+      el.textContent = "Signal display: today's generated signals remain visible until midnight IST";
+    }
     el.style.color = "var(--muted2)";
     return;
   }
-  const until = +currentSignal.displayUntil || (+currentSignal.generatedAt + SIGNAL_DISPLAY_HOLD_MIN * 60000);
+  const until = +currentSignal.displayUntil || signalDisplayEndTs(todayIST());
   const remaining = until - Date.now();
   if (remaining > 0) {
-    el.textContent = `Signal pinned on page for ${Math.ceil(remaining / 60000)} more min`;
+    el.textContent = `Signal pinned until midnight IST · ${Math.ceil(remaining / 60000)} min remaining`;
     el.style.color = "#22c55e";
   } else {
-    el.textContent = "10-min display hold complete · signal remains visible for reference; entry expiry is separate";
+    el.textContent = "Trading session display complete · historical signal records remain in Trading Log";
     el.style.color = "var(--muted2)";
   }
 }
@@ -4534,7 +4603,7 @@ function restoreSignalOnLoad() {
   }
   if (!sig.slotKey) sig.slotKey = state.slotKey || lastSignalTime || null;
   if (!sig.generatedAt && state.savedAt) sig.generatedAt = state.savedAt;
-  if (!sig.displayUntil && sig.generatedAt) sig.displayUntil = sig.generatedAt + SIGNAL_DISPLAY_HOLD_MIN * 60000;
+  sig.displayUntil = signalDisplayEndTs(state.date || todayIST());
   if (!sig.expiresAt && sig.generatedAt) {
     sig.expiresAt = sig.generatedAt + SIGNAL_VALIDITY_MIN * 60000;
   }
@@ -5925,6 +5994,15 @@ function getEventRisk() {
   if (EVENT_DATES[key]) {
     return { level: 0, label: EVENT_DATES[key], note: "Major event — avoid fresh option buys" };
   }
+  // MSCI rebalance is a flow/closing-auction event, not a directional macro event.
+  // Keep level 1 (neutral event score) so it does not hard-block the whole session.
+  if (key === "2026-11-30") {
+    return {
+      level: 1,
+      label: "MSCI November rebalance",
+      note: "Passive funds may rebalance additions, deletions and weights into the close; expect stock-specific volume/volatility, not a directional NIFTY signal. Existing 15:00 fresh-entry cutoff remains in force."
+    };
+  }
   const e = getTargetExpiry();
   if (e.isExpiryDay) {
     return { level: 1, label: "Expiry day", note: "Expiry-day theta/gamma — small size only" };
@@ -6095,7 +6173,7 @@ function renderSignal(sig, inputs, logEvent = true) {
   const timeStr = now.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
   const nowMs = Date.now();
   const expiresAtMs = +sig.expiresAt || (nowMs + SIGNAL_VALIDITY_MIN * 60000);
-  if (!sig.displayUntil && sig.generatedAt) sig.displayUntil = +sig.generatedAt + SIGNAL_DISPLAY_HOLD_MIN * 60000;
+  if (sig.generatedAt) sig.displayUntil = signalDisplayEndTs(todayIST());
   const expired = !!sig.expiresAt && nowMs > +sig.expiresAt;
   if (expired) {
     sig.actionable = false;
@@ -6301,7 +6379,7 @@ function renderSignal(sig, inputs, logEvent = true) {
       : sig.actionable === false
         ? `${sig.waitReason}`
         : sig.type
-          ? `Signal generated at ${generatedTimeStr} · kept visible for ${SIGNAL_DISPLAY_HOLD_MIN} min · entry valid ${SIGNAL_VALIDITY_MIN} min (until ${validUntil})`
+          ? `Signal generated at ${generatedTimeStr} · visible until midnight IST · entry valid ${SIGNAL_VALIDITY_MIN} min (until ${validUntil})`
           : (sig.waitReason || `Signal generated at ${generatedTimeStr} — no trade`);
 
   document.getElementById("sigConfBadge").textContent = expired ? "● EXPIRED"
@@ -6847,12 +6925,11 @@ function renderTlog() {
         ? `<span style="color:${exitNum > entryNum ? "#22c55e" : "#ef4444"}">₹${exitNum}</span>`
         : "—";
 
-    const action = e.status === "SIGNAL"
-      ? `<button class="tlog-take-btn" onclick="tlogTakeFromRow(${e.id})" title="Take this trade at the entry shown">Take</button>
-         <button class="tlog-edit-btn" onclick="tlogDelete(${e.id})" title="Delete">✕</button>`
-      : e.status === "OPEN"
-        ? `<button class="tlog-take-btn" onclick="tlogCloseLive(${e.id})" title="Close at the latest live price">Close</button>`
-        : `<button class="tlog-edit-btn" onclick="tlogDelete(${e.id})" title="Delete">✕</button>`;
+    const action = `${e.status === "SIGNAL" ? `<button class="tlog-take-btn" onclick="tlogTakeFromRow(${e.id})" title="Take this trade at the entry shown">Take</button>` : ""}
+      ${e.status === "OPEN" ? `<button class="tlog-take-btn" onclick="tlogCloseLive(${e.id})" title="Close at the latest live price">Close</button>` : ""}
+      ${e.status === "OPEN"
+        ? `<button class="tlog-edit-btn" disabled title="Close this position before deleting its tracking record" aria-label="Close trade before deletion">Close first</button>`
+        : `<button class="tlog-edit-btn" onclick="tlogDelete(${e.id})" title="Delete this specific log entry" aria-label="Delete this trade">Delete</button>`}`;
 
     return `<tr data-tlog-id="${e.id}">
       <td style="color:var(--muted2);white-space:nowrap">${escHtml(e.date)}</td>
@@ -7842,12 +7919,21 @@ async function tlogUpdateNotes(id, notes) {
 }
 
 async function tlogDelete(id) {
-  if (!confirm("Remove this log entry?")) return;
-  tlogEntries = tlogEntries.filter(e => e.id !== id);
+  const entry = tlogEntries.find(e => Number(e.id) === Number(id));
+  if (!entry) return;
+  normalizeTlogStatus(entry);
+  if (entry.status === "OPEN") {
+    alert("This trade is still OPEN. Close or manually reconcile the position first. Its tracking record cannot be deleted while it is open.");
+    return;
+  }
+  const summary = `${entry.date || ""} ${entry.time || ""} · ${entry.direction || ""} · ${entry.strike || ""}`.trim();
+  const newline = String.fromCharCode(10);
+  if (!confirm("Delete only this log entry?" + newline + summary + newline + newline + "This cannot be undone unless you have an exported backup.")) return;
+  tlogEntries = tlogEntries.filter(e => Number(e.id) !== Number(id));
+  if (Number(currentSignalTlogId) === Number(id)) currentSignalTlogId = null;
   renderTlog();
   await tlogSaveAll();
 }
-
 async function tlogSaveAll() {
   return ghEnqueue(async () => {
     const { sha } = await tlogRead(); // fresh SHA immediately before each write
@@ -7876,24 +7962,56 @@ function tlogExportCSV() {
   a.click(); URL.revokeObjectURL(url);
 }
 
-function addSignalLog(time, sig, inputs) {
+function readSignalHistory() {
+  try {
+    const raw = localStorage.getItem(SIGNAL_HISTORY_LS_KEY);
+    if (!raw) return [];
+    const data = JSON.parse(raw);
+    if (data?.date !== todayIST() || !Array.isArray(data.items)) return [];
+    return data.items.slice(-50);
+  } catch { return []; }
+}
+
+function renderSignalHistory() {
   const logEl = document.getElementById("sigLog");
   if (!logEl) return;
-  const waiting = sig.actionable === false && !!sig.type;
-  const dirColor  = waiting ? "#f59e0b" : sig.type === "CE" ? "#22c55e" : sig.type === "PE" ? "#ef4444" : "#f59e0b";
-  const probColor = sig.prob?.color || "#f59e0b";
-  const label = waiting ? `⏳ WAIT (${sig.type} bias)` : `${sig.emoji} ${sig.direction}`;
-  const row = document.createElement("div");
-  row.className = "sig-log-row";
-  row.innerHTML = `
-    <span class="sig-log-time">${time}</span>
-    <span class="sig-log-dir" style="color:${dirColor}">${label}</span>
-    <span style="color:${probColor};font-weight:700;font-size:0.75rem">${sig.prob?.score ?? "—"}/10</span>
-    <span style="color:var(--muted2);font-size:0.68rem">${sig.confidence}</span>
-    <span class="sig-log-detail">${sig.primaryStrike ?? sig.atm} ${sig.type ?? ""} · VIX ${inputs.vix.toFixed(1)} · PCR ${inputs.pcrIsReal ? inputs.pcr.toFixed(2) + " (NSE OI)" : "N/A"}${waiting ? " · " + escHtml(sig.waitReason || "not confirmed") : ""}</span>`;
-  const placeholder = logEl.querySelector("[style*='No signals']");
-  if (placeholder) logEl.innerHTML = "";
-  logEl.insertBefore(row, logEl.firstChild);
+  const items = readSignalHistory().slice().reverse();
+  if (!items.length) {
+    logEl.innerHTML = `<div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals yet today</div>`;
+    return;
+  }
+  logEl.innerHTML = items.map(item => {
+    const waiting = item.actionable === false && !!item.type;
+    const dirColor = waiting ? "#f59e0b" : item.type === "CE" ? "#22c55e" : item.type === "PE" ? "#ef4444" : "#f59e0b";
+    const label = waiting ? `⏳ WAIT (${item.type} bias)` : `${item.emoji || "•"} ${item.direction || "—"}`;
+    const probColor = /^#[0-9a-f]{6}$/i.test(String(item.probColor || "")) ? item.probColor : "#f59e0b";
+    const detail = `${item.strike || "—"} · VIX ${item.vix != null && Number.isFinite(+item.vix) ? Number(item.vix).toFixed(1) : "N/A"} · PCR ${item.pcrIsReal && Number.isFinite(+item.pcr) ? Number(item.pcr).toFixed(2) + " (NSE OI)" : "N/A"}${waiting && item.waitReason ? " · " + escHtml(item.waitReason) : ""}`;
+    return `<div class="sig-log-row">
+      <span class="sig-log-time">${escHtml(item.time || "—")}</span>
+      <span class="sig-log-dir" style="color:${dirColor}">${escHtml(label)}</span>
+      <span style="color:${probColor};font-weight:700;font-size:0.75rem">${escHtml(item.score ?? "—")}/10</span>
+      <span style="color:var(--muted2);font-size:0.68rem">${escHtml(item.confidence || "—")}</span>
+      <span class="sig-log-detail">${detail}</span>
+    </div>`;
+  }).join("");
+}
+
+function addSignalLog(time, sig, inputs) {
+  const items = readSignalHistory();
+  const slotKey = sig.slotKey || `${todayIST()}|${time}`;
+  if (items.some(x => x.slotKey === slotKey)) return;
+  items.push({
+    date: todayIST(), time, slotKey, generatedAt: sig.generatedAt || Date.now(),
+    direction: sig.direction, type: sig.type, emoji: sig.emoji,
+    actionable: sig.actionable !== false, score: sig.prob?.score ?? null,
+    probColor: sig.prob?.color || "#f59e0b", confidence: sig.confidence || "—",
+    strike: `${sig.primaryStrike ?? sig.atm ?? "—"} ${sig.type ?? ""}`.trim(),
+    vix: inputs?.vix ?? null, pcr: inputs?.pcr ?? null,
+    pcrIsReal: !!inputs?.pcrIsReal, waitReason: sig.waitReason || "",
+  });
+  try { localStorage.setItem(SIGNAL_HISTORY_LS_KEY, JSON.stringify({ date: todayIST(), items: items.slice(-50) })); }
+  catch (e) { console.warn("Signal history save failed:", e.message); }
+  renderSignalHistory();
 }
 
 function fireNotification(sig, time, prob) {
@@ -8220,7 +8338,7 @@ async function runSignalEngine(force = false, logEvent = false) {
     const sig = computeSignal(inputs);
     sig.slotKey = logEvent ? scheduledSlot : (currentSignalSlot() || null);
     sig.generatedAt = Date.now();
-    sig.displayUntil = sig.generatedAt + SIGNAL_DISPLAY_HOLD_MIN * 60000;
+    sig.displayUntil = signalDisplayEndTs(todayIST());
     sig.expiresAt = sig.generatedAt + SIGNAL_VALIDITY_MIN * 60000;
 
     // Consume the slot only after all required data has been gathered and the
@@ -8993,28 +9111,60 @@ async function confirmSignalEntry() {
 
 
 /* ─── DAILY RESET ─── */
-// Auto-resets intraday data at market close (15:31 IST)
-function setupDailyReset() {
-  setInterval(() => {
-    const now  = new Date(new Date().toLocaleString("en-US",{timeZone:"Asia/Kolkata"}));
-    const mins = now.getHours() * 60 + now.getMinutes();
-    if (mins === 931) { // 15:31 IST
-      console.log("Market closed — resetting intraday data");
-      // Reset PCR chart history
-      pcrHistory.labels = []; pcrHistory.values = [];
-      pcrHistory.smr = []; pcrHistory.colors = [];
-      if (pcrChartInstance) pcrChartInstance.update();
-      // Reset S/R cache
-      cachedSRLevels = null; cachedSRSpot = 0; cachedSRTs = 0; cachedSRDate = "";
-      // Reset vol cache
-      cachedVolData = null; cachedVolDate = null; cachedVolAt = 0;
-      // Reset 52w high cache
-      nifty52wHigh = null;
-      console.log("✓ Daily reset complete");
-    }
-  }, 60000); // check every minute
+// Reset temporary intraday state only when the IST calendar date changes.
+// Historical Trading Log entries and the persisted PCR snapshot are preserved.
+const DAILY_RESET_KEY = "marketDashboard.lastSeenISTDate";
+let dailyResetDoneFor = "";
+function performDailyReset(dateKey, persistMarker = true) {
+  dailyResetDoneFor = dateKey;
+  console.log("IST date changed — flushing previous day's temporary intraday data; new date:", dateKey);
+  pcrHistory.labels = []; pcrHistory.values = [];
+  pcrHistory.smr = []; pcrHistory.colors = [];
+  if (pcrChartInstance) pcrChartInstance.update();
+  const pcrCount = document.getElementById("pcrDataPoints");
+  if (pcrCount) pcrCount.textContent = "0";
+  pcrSignalState = { value: null, isReal: false, fetchedAt: 0, expiry: "", timestamp: "" };
+  advanceDeclineState = { ready: false, breadthPct: null, adRatio: null, fetchedAt: 0, source: "none", signalEligible: false };
+  cachedSRLevels = null; cachedSRSpot = 0; cachedSRTs = 0; cachedSRDate = "";
+  cachedVolData = null; cachedVolDate = null; cachedVolAt = 0;
+  nifty52wHigh = null;
+  try { sessionStorage.removeItem(SIGNAL_CAPTURE_KEY); } catch {}
+  clearSignalState();
+  try {
+    localStorage.removeItem("marketDashboard.lastSignalSlot");
+    localStorage.removeItem(SIGNAL_HISTORY_LS_KEY);
+    if (persistMarker) localStorage.setItem(DAILY_RESET_KEY, dateKey);
+  } catch {}
+  currentSignal = null; currentSignalInputs = null; currentSignalTlogId = null; currentSignalAddPromise = null;
+  renderSignalHistory();
+  renderSignalIdle();
+  updateSignalCaptureStatus();
+  updateSignalRetentionStatus();
+  dataUsedKB = 0;
+  const meter = document.getElementById("dataMeter");
+  if (meter) { meter.textContent = "0.00 MB used"; meter.style.color = "#22c55e"; }
+  console.log("✓ Intraday reset complete; historical Trading Log preserved");
 }
+function setupDailyReset() {
+  const check = () => {
+    const dateKey = todayIST();
+    let lastSeenDate = "";
+    try { lastSeenDate = localStorage.getItem(DAILY_RESET_KEY) || ""; } catch {}
 
+    // First run on a device: initialise its date marker without wiping data.
+    // On later IST date changes, clear only temporary intraday state once.
+    if (!lastSeenDate) {
+      try { localStorage.setItem(DAILY_RESET_KEY, dateKey); } catch {}
+      dailyResetDoneFor = dateKey;
+      return;
+    }
+    if (lastSeenDate !== dateKey && dailyResetDoneFor !== dateKey) {
+      performDailyReset(dateKey, true);
+    }
+  };
+  check();
+  setInterval(check, 15000);
+}
 /* ─── BOOT ─── */
 updateClock();
 updateRefreshIndicator();
@@ -9023,6 +9173,7 @@ restoreLastNiftySnapshot();
 // Chart shell and the last local close are free — no network.
 initPCRChart();
 initSignalEngine();
+renderSignalHistory();
 tlogReadyPromise = tlogLoad();
 
 // Keep a second open tab in sync when another tab generates the scheduled
@@ -9070,6 +9221,13 @@ window.addEventListener("focus", () => {
   signalSchedulerTick();
 });
 setupDailyReset();
+// If another tab observes the IST date change first, reset this tab's
+// in-memory intraday state too. Do not rewrite the marker and create a loop.
+window.addEventListener("storage", (e) => {
+  if (e.key === DAILY_RESET_KEY && e.newValue === todayIST() && dailyResetDoneFor !== e.newValue) {
+    performDailyReset(e.newValue, false);
+  }
+});
 </script>
 </body>
 </html>

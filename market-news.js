@@ -1,132 +1,58 @@
 /*
  * Market News module
  * Owns RSS parsing/fallbacks, Market News columns, RSS-backed
- * announcements, and collapsing the entire MARKET NEWS section as one unit.
+ * announcements, and UI minimize/expand toggles.
  * Keep this file beside index.html in the GitHub repository.
  *
  * Reads dashboard configuration at call time: NEWS_BUNDLE_URL, JINA_BASE.
  * Uses dashboard accounting callback: trackData().
  */
 
-const MARKET_NEWS_SECTION_KEY = "market_news_section_minimized_v1";
-let _marketNewsSectionMinimized = (() => {
+// One toggle collapses/expands the complete Market News section.
+// The preference is persisted locally; storage failures are safely ignored.
+const MARKET_NEWS_MINIMIZE_KEY = "market_news_section_minimized_v1";
+let marketNewsSectionMinimized = (() => {
   try {
-    return localStorage.getItem(MARKET_NEWS_SECTION_KEY) === "1";
+    return localStorage.getItem(MARKET_NEWS_MINIMIZE_KEY) === "1";
   } catch {
     return false;
   }
 })();
 
-function saveMarketNewsSectionState(minimized) {
-  _marketNewsSectionMinimized = Boolean(minimized);
+function saveMarketNewsSectionState() {
   try {
-    localStorage.setItem(MARKET_NEWS_SECTION_KEY, _marketNewsSectionMinimized ? "1" : "0");
+    localStorage.setItem(MARKET_NEWS_MINIMIZE_KEY, marketNewsSectionMinimized ? "1" : "0");
   } catch {
-    // Ignore storage quota or private-browsing restrictions
+    // The toggle still works for this page view if storage is unavailable.
   }
 }
 
-function findMarketNewsSectionElements() {
-  const firstCol = NEWS_COLUMNS
-    .map(c => document.getElementById(c.id))
-    .find(Boolean);
-  if (!firstCol) return { headerEl: null, bodyEl: null, labelHost: null };
+function syncNewsMinimizeUI() {
+  const body = document.getElementById("marketNewsSectionBody");
+  const button = document.getElementById("marketNewsToggle");
+  if (!body || !button) return;
 
-  // Find the container that holds the news cards/columns
-  let bodyEl = firstCol.parentElement;
-  while (bodyEl && bodyEl !== document.body) {
-    const hasAllCols = NEWS_COLUMNS.every(c => {
-      const el = document.getElementById(c.id);
-      return !el || bodyEl.contains(el);
-    });
-    const hasHeadingInside = bodyEl.querySelector?.("h1, h2, h3, h4, .section-title, .sec-title, [data-section-title]");
-    if (hasAllCols && !hasHeadingInside && bodyEl.parentElement) {
-      break;
-    }
-    bodyEl = bodyEl.parentElement;
-  }
-
-  // Locate the "MARKET NEWS" label/header near bodyEl
-  const searchRoot = bodyEl?.parentElement || document.body;
-  let labelHost = null;
-  let headerEl = null;
-
-  const candidates = [...searchRoot.querySelectorAll("div, header, section, h1, h2, h3, h4, span, p")];
-  for (const el of candidates) {
-    if (bodyEl && (bodyEl === el || bodyEl.contains(el))) continue;
-    const text = (el.textContent || "").trim().replace(/\s+/g, " ");
-    if (/^market news$/i.test(text) && el.children.length <= 2) {
-      labelHost = el;
-      headerEl = el.matches("div, header, section") && el.textContent.trim().length <= 40
-        ? el
-        : el.parentElement;
-      break;
-    }
-  }
-
-  return { headerEl: headerEl || labelHost, bodyEl, labelHost };
+  body.style.display = marketNewsSectionMinimized ? "none" : "";
+  button.textContent = marketNewsSectionMinimized ? "+" : "−";
+  button.title = marketNewsSectionMinimized ? "Expand Market News" : "Minimize Market News";
+  button.setAttribute("aria-label", button.title);
+  button.setAttribute("aria-expanded", String(!marketNewsSectionMinimized));
 }
 
-function ensureMarketNewsSectionButton(headerEl, labelHost) {
-  if (!headerEl) return null;
-
-  let btn = headerEl.querySelector('[data-minimize-section="market-news"]');
-  if (!btn) {
-    btn = document.createElement("button");
-    btn.type = "button";
-    btn.setAttribute("data-minimize-section", "market-news");
-    btn.style.cssText = [
-      "margin-left:auto",
-      "background:transparent",
-      "color:var(--muted, #94a3b8)",
-      "border:1px solid var(--border, rgba(148,163,184,0.3))",
-      "border-radius:4px",
-      "padding:1px 7px",
-      "font-size:0.72rem",
-      "line-height:1.3",
-      "cursor:pointer",
-      "flex-shrink:0",
-    ].join(";");
-
-    const headerStyle = getComputedStyle(headerEl);
-    if (headerStyle.display !== "flex" && headerStyle.display !== "inline-flex" && headerStyle.display !== "grid") {
-      headerEl.style.display = "flex";
-      headerEl.style.alignItems = "center";
-      headerEl.style.gap = "8px";
-    }
-
-    if (labelHost && labelHost !== headerEl && labelHost.parentElement === headerEl) {
-      labelHost.insertAdjacentElement("afterend", btn);
-    } else {
-      headerEl.appendChild(btn);
-    }
-  }
-
-  btn.textContent = _marketNewsSectionMinimized ? "+" : "−";
-  btn.title = _marketNewsSectionMinimized ? "Expand Market News" : "Minimize Market News";
-  btn.setAttribute("aria-label", _marketNewsSectionMinimized ? "Expand Market News" : "Minimize Market News");
-  btn.setAttribute("aria-expanded", String(!_marketNewsSectionMinimized));
-  return btn;
-}
-
-function syncMarketNewsSectionUI() {
-  const { headerEl, bodyEl, labelHost } = findMarketNewsSectionElements();
-  if (bodyEl) {
-    bodyEl.style.display = _marketNewsSectionMinimized ? "none" : "";
-    bodyEl.setAttribute("aria-hidden", String(_marketNewsSectionMinimized));
-  }
-  ensureMarketNewsSectionButton(headerEl, labelHost);
+function toggleMarketNewsSection() {
+  marketNewsSectionMinimized = !marketNewsSectionMinimized;
+  saveMarketNewsSectionState();
+  syncNewsMinimizeUI();
 }
 
 document.addEventListener("click", event => {
-  const btn = event.target.closest('[data-minimize-section="market-news"]');
-  if (!btn) return;
+  const button = event.target.closest("#marketNewsToggle");
+  if (!button) return;
   event.preventDefault();
-  saveMarketNewsSectionState(!_marketNewsSectionMinimized);
-  syncMarketNewsSectionUI();
+  toggleMarketNewsSection();
 });
 
-document.addEventListener("DOMContentLoaded", syncMarketNewsSectionUI);
+document.addEventListener("DOMContentLoaded", syncNewsMinimizeUI);
 
 function marketNewsEscHtml(value) {
   return String(value ?? "")
@@ -357,6 +283,8 @@ async function loadAnnouncements() {
       : `<div style="color:var(--muted);font-size:0.8rem;line-height:1.6">Results feed unavailable right now.<br>
          See <a href="https://www.nseindia.com/companies-listing/corporate-filings-financial-results" target="_blank" rel="noopener" style="color:var(--accent)">NSE corporate results</a>.</div>`;
   }
+
+  syncNewsMinimizeUI();
 }
 
 /* ─── RSS NEWS ─── */
@@ -384,6 +312,6 @@ const NEWS_COLUMNS = [
 async function loadAllNews() {
   await getNewsBundle().catch(() => null);
   await Promise.allSettled(NEWS_COLUMNS.map(c => fetchRSS(c.url, c.id)));
-  syncMarketNewsSectionUI();
+  syncNewsMinimizeUI();
   trackData("rss");
 }

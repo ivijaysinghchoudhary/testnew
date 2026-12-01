@@ -8,18 +8,10 @@
  * Uses dashboard accounting callback: trackData().
  */
 
-// One toggle collapses/expands the complete Market News section.
-// The preference is persisted locally; storage failures are safely ignored.
-const MARKET_NEWS_MINIMIZE_KEY = "market_news_section_minimized_v1";
+// Start collapsed on every page load. Market News data is fetched only
+// after the user explicitly expands this section.
 let marketNewsSectionMinimized = true;
-
-function saveMarketNewsSectionState() {
-  try {
-    localStorage.setItem(MARKET_NEWS_MINIMIZE_KEY, marketNewsSectionMinimized ? "1" : "0");
-  } catch {
-    // The toggle still works for this page view if storage is unavailable.
-  }
-}
+let _marketNewsLoadPromise = null;
 
 function syncNewsMinimizeUI() {
   const body = document.getElementById("marketNewsSectionBody");
@@ -35,8 +27,12 @@ function syncNewsMinimizeUI() {
 
 function toggleMarketNewsSection() {
   marketNewsSectionMinimized = !marketNewsSectionMinimized;
-  saveMarketNewsSectionState();
   syncNewsMinimizeUI();
+
+  // Defer Market News column RSS work until the section is expanded.
+  if (!marketNewsSectionMinimized) {
+    loadAllNews().catch(error => console.warn("Market News refresh failed:", error));
+  }
 }
 
 document.addEventListener("click", event => {
@@ -189,8 +185,10 @@ async function fetchFeedText(url) {
   return (await direct()) || (await viaJina());
 }
 
-async function rssItems(urls, filterFn) {
-  await getNewsBundle().catch(() => null);
+async function rssItems(urls, filterFn, useBundle = true) {
+  // Market News columns use the consolidated bundle; independent announcement
+  // panels fetch only their own feeds so they don't pull the whole news bundle.
+  if (useBundle) await getNewsBundle().catch(() => null);
 
   const choose = items => {
     if (!filterFn) return items;
@@ -207,7 +205,7 @@ async function rssItems(urls, filterFn) {
       }
 
       // Preferred path: one Worker request already contains every feed.
-      const bundledText = bundleFeedText(url);
+      const bundledText = useBundle ? bundleFeedText(url) : "";
       if (bundledText) {
         const parsed = parseFeedXml(bundledText);
         if (parsed.length) {
@@ -250,7 +248,7 @@ async function loadAnnouncements() {
       <div class="ann-date">SDF 5.25% · MSF &amp; Bank Rate 5.75% · Next MPC: 2–4 Dec 2026</div>
     </div>`;
 
-  const rbiPool  = (await Promise.all(RBI_FEEDS.map(f => rssItems([f])))).flat();
+  const rbiPool  = (await Promise.all(RBI_FEEDS.map(f => rssItems([f], null, false)))).flat();
   const rbiItems = rbiPool
     .filter(i => /rbi|reserve bank|repo rate|monetary policy|policy rate|inflation|cpi/i.test(i.title))
     .slice(0, 4);
@@ -263,7 +261,7 @@ async function loadAnnouncements() {
   }
 
   // Corporate results & NSE announcements
-  const resPool = (await Promise.all(RESULT_FEEDS.map(f => rssItems([f])))).flat();
+  const resPool = (await Promise.all(RESULT_FEEDS.map(f => rssItems([f], null, false)))).flat();
   let resItems = resPool.filter(i => /result|q[1-4]\b|profit|revenue|earnings|nse|bse|board/i.test(i.title)).slice(0, 6);
   let resBadge = "RESULT";
   if (!resItems.length) { resItems = resPool.slice(0, 6); resBadge = "NEWS"; }
@@ -283,6 +281,7 @@ async function loadAnnouncements() {
 
 /* ─── RSS NEWS ─── */
 async function fetchRSS(url, id) {
+  if (marketNewsSectionMinimized) return;
   const box = document.querySelector("#" + id + " .content");
   if (!box) return;
   const items = await rssItems([url]);
@@ -304,8 +303,26 @@ const NEWS_COLUMNS = [
   { id: "bsmarkets", url: "https://www.business-standard.com/rss/markets-106.rss" },
 ];
 async function loadAllNews() {
-  await getNewsBundle().catch(() => null);
-  await Promise.allSettled(NEWS_COLUMNS.map(c => fetchRSS(c.url, c.id)));
-  syncNewsMinimizeUI();
-  trackData("rss");
+  // Scheduled refreshes must not download the bundle or feeds while collapsed.
+  if (marketNewsSectionMinimized) return;
+
+  // Avoid duplicate requests if the user expands while a scheduled refresh starts.
+  if (_marketNewsLoadPromise) return _marketNewsLoadPromise;
+
+  _marketNewsLoadPromise = (async () => {
+    await getNewsBundle().catch(() => null);
+
+    // If the user collapsed the section while the bundle was loading, stop here.
+    if (marketNewsSectionMinimized) return;
+
+    await Promise.allSettled(NEWS_COLUMNS.map(c => fetchRSS(c.url, c.id)));
+    if (!marketNewsSectionMinimized) {
+      syncNewsMinimizeUI();
+      trackData("rss");
+    }
+  })().finally(() => {
+    _marketNewsLoadPromise = null;
+  });
+
+  return _marketNewsLoadPromise;
 }

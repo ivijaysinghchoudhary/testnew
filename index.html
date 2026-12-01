@@ -202,6 +202,28 @@ body {
   background: var(--border);
 }
 
+.market-news-toggle {
+  flex: 0 0 auto;
+  margin: 0 2px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.market-news-toggle:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+.market-news-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 /* ── PANEL ── */
 .panel {
   background: var(--surface);
@@ -1839,8 +1861,13 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
 </div>
 
 <!-- ── NEWS ── -->
-<div class="section-label">Market News</div>
-<div class="news-wrap">
+<div class="section-label" id="marketNewsSectionHeader">
+  <span>Market News</span>
+  <button type="button" class="market-news-toggle" id="marketNewsToggle"
+          aria-controls="marketNewsSectionBody" aria-expanded="true"
+          aria-label="Minimize Market News" title="Minimize Market News">−</button>
+</div>
+<div class="news-wrap" id="marketNewsSectionBody">
   <div class="news-col" id="etmarkets">
     <h3>ET Markets</h3>
     <div class="content"><div class="skeleton"></div></div>

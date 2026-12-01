@@ -11,13 +11,7 @@
 // One toggle collapses/expands the complete Market News section.
 // The preference is persisted locally; storage failures are safely ignored.
 const MARKET_NEWS_MINIMIZE_KEY = "market_news_section_minimized_v1";
-let marketNewsSectionMinimized = (() => {
-  try {
-    return localStorage.getItem(MARKET_NEWS_MINIMIZE_KEY) === "1";
-  } catch {
-    return false;
-  }
-})();
+let marketNewsSectionMinimized = true;
 
 function saveMarketNewsSectionState() {
   try {

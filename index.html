@@ -1564,11 +1564,12 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
     <div>
       <div class="signal-title">📊 Option Buy Signal — Nifty 50</div>
       <div style="font-size:0.68rem;color:var(--muted);margin-top:3px">Based on VIX Regime · VIX Historical Percentile · A/D Breadth · Gap · Momentum · S/R Context</div>
-      <div style="font-size:0.61rem;color:var(--muted2);margin-top:3px">Advisory/paper-tracking only. No broker orders or automatic stop-loss/target execution are sent.</div>
+      <div style="font-size:0.61rem;color:var(--muted2);margin-top:3px">Advisory/paper-tracking only. No broker orders or automatic stop-loss/target execution are sent. A (8–9) / A+ (10) alerts only after live option checks pass.</div>
     </div>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <div class="signal-expiry" id="sigExpiryLabel" title="NSE NIFTY weekly expiry: Tuesday. If Tuesday is a holiday, expiry moves to the previous trading day. Monthly contracts expire on the last Tuesday. NIFTY lot size: 65.">Expiry: —</div>
-      <button class="notify-btn" id="notifyToggleBtn" onclick="toggleNotifications()">🔔 Enable Alerts</button>
+      <button class="notify-btn" id="notifyToggleBtn" onclick="toggleNotifications()">🔔 Enable Notifications</button>
+      <button class="notify-btn" id="soundToggleBtn" onclick="toggleSignalSound()">🔊 Enable Sound</button>
     </div>
   </div>
 
@@ -1620,13 +1621,13 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
           </div>
           <div class="prob-breakdown" id="probBreakdown"></div>
           <div class="prob-guide">
-            <span style="background:rgba(34,197,94,0.12);color:#22c55e">A/A+ → candidate (manual sizing)</span>
+            <span style="background:rgba(34,197,94,0.12);color:#22c55e">A (8–9) / A+ (10) → candidate (manual sizing)</span>
             <span style="background:rgba(132,204,22,0.12);color:#84cc16">B → reduced-size candidate (manual sizing)</span>
             <span style="background:rgba(245,158,11,0.12);color:#f59e0b">C/D → paper only</span>
             <span style="background:rgba(239,68,68,0.12);color:#ef4444">SKIP → no trade</span>
           </div>
           <div class="grade-policy">
-            <strong>Grade policy:</strong> A/A+ and B are candidates only; size must be decided manually · C/D paper only · SKIP no trade — <strong>and that's a successful outcome.</strong>
+            <strong>Grade policy:</strong> A (8–9) and A+ (10) are candidates only; size must be decided manually · B reduced-size candidate · C/D paper only · SKIP no trade — <strong>and that's a successful outcome.</strong>
           </div>
           <div style="font-size:0.6rem;color:var(--muted);margin-top:4px">Trend 4 · DTE 2 · R:R 2 · Event 2 — independent of the signal score</div>
         </div>
@@ -1729,8 +1730,8 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
     <span>Next signal check: <strong id="sigNextTime">—</strong></span>
     <span id="signalCaptureStatus" style="color:var(--muted2)">Data capture: waiting for the first fresh NSE quote</span>
     <span id="signalRetentionStatus" style="color:var(--muted2)">Signal display: retained until midnight IST; today's signals stay visible</span>
-    <span id="signalSchedulerStatus" style="color:var(--muted2)">Signal engine: waiting for scheduled slot</span>
-    <span style="color:var(--muted)">Slots: 10:30 · 11:15 · 12:00 · 12:30 · 13:30 · 14:30 IST · first slot needs 60m capture; later slots need 30m</span>
+    <span id="signalSchedulerStatus" style="color:var(--muted2)">Signal engine: waiting for continuous scan window</span>
+    <span style="color:var(--muted)">Review checkpoints: 10:30 · 11:15 · 12:00 · 12:30 · 13:30 · 14:30 IST · signals may appear between checkpoints</span>
   </div>
 
 </div>
@@ -4251,22 +4252,44 @@ const SIGNAL_CONTEXT = {
 
 // Observation window message
 const OBS_WINDOW_END = "10:30";
+const SIGNAL_ALERT_PREFS_KEY = "marketDashboard.signalAlertPrefs.v1";
+const SIGNAL_ALERT_HISTORY_KEY = "marketDashboard.signalAlertHistory.v1";
+const SIGNAL_SCAN_LOCK_KEY = "marketDashboard.signalScanLease.v1";
+const SIGNAL_TAB_ID = (() => {
+  try {
+    let id = sessionStorage.getItem("marketDashboard.signalTabId");
+    if (!id) {
+      id = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      sessionStorage.setItem("marketDashboard.signalTabId", id);
+    }
+    return id;
+  } catch { return `${Date.now()}-${Math.random().toString(36).slice(2)}`; }
+})();
 
 // Expiry selection lives in getTargetExpiry() near the top of this script
 // (holiday-aware Tuesday / last-Tuesday logic, trading-day DTE).
 let signalLog = [];
-let notificationsEnabled = false;
+let alertPrefs = (() => {
+  try { return JSON.parse(localStorage.getItem(SIGNAL_ALERT_PREFS_KEY) || "{}"); }
+  catch { return {}; }
+})();
+let notificationsEnabled = alertPrefs.notifications === true && ("Notification" in window) && Notification.permission === "granted";
+// Browsers require a fresh user gesture to unlock audio after each page load.
+let signalSoundEnabled = false;
+let signalAudioContext = null;
 let lastSignalTime = (() => { try { return localStorage.getItem("marketDashboard.lastSignalSlot") || null; } catch { return null; } })();
 
-// Persist the last scheduled signal so a page refresh cannot manufacture a new
-// setup at an arbitrary minute. The signal is restored exactly as generated,
-// with its original 15-minute expiry.
+// Persist the latest signal so a page refresh cannot manufacture a new setup
+// at an arbitrary minute. The signal is restored with its original 15-minute expiry.
 const SIGNAL_STATE_LS_KEY = "marketDashboard.signalState.v1";
 const SIGNAL_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-// A scheduled slot is retried briefly so a normal timer/network delay does not
-// cause it to be missed. The signal itself is still generated only once.
-const SIGNAL_SLOT_GRACE_MIN = 5;
+// Legacy scheduled-slot grace is retained only for older saved signal states.
+const SIGNAL_SLOT_GRACE_MIN = 5; // retained for legacy signal-state compatibility
+const SIGNAL_SCAN_INTERVAL_MS = 60 * 1000;
+const SIGNAL_SCAN_START_MIN = 630; // retain the 10:30 observation threshold
+const SIGNAL_SCAN_END_MIN = 885;   // no fresh entries after 14:45 IST
+let lastSignalScanAt = 0;
 const SIGNAL_HISTORY_LS_KEY = "marketDashboard.signalHistory.v1";
 // Keep every generated signal visible until the IST calendar date changes.
 // This does not extend the separate 15-minute entry-validity window.
@@ -4397,7 +4420,7 @@ function updateSignalCaptureStatus(readiness = null) {
     return;
   }
   const age = Math.floor((Date.now() - st.startedAt) / 60000);
-  el.textContent = `Data captured in this tab: ${age} min · first slot needs 60 min, later slots need 30 min`;
+  el.textContent = `Data captured in this tab: ${age} min · first scan requires 60 min of observed fresh NSE data`;
   el.style.color = "var(--muted2)";
 }
 
@@ -4470,40 +4493,37 @@ function getATM(spot) {
   return Math.round(spot / 50) * 50;
 }
 
-// Market phase based on IST time and the NSE trading calendar
+// Market phase based on IST time and the NSE trading calendar. The six listed
+// times are review checkpoints only; the engine scans between them as well.
 function getMarketPhase() {
   const s = getMarketSession();
   if (!s.isTradingDay) return "closed";
   const m = s.mins;
-  if (m < 555)  return "pre";         // before 9:15
-  if (m < 630)  return "observation"; // 9:15–10:30 — watch & understand
-  if (m <= 870) return "active";      // 10:30–14:30 — signal window
-  if (m < s.foClose) return "caution"; // 14:30–F&O close — no new entries
+  if (m < 555)  return "pre";
+  if (m < SIGNAL_SCAN_START_MIN) return "observation";
+  if (m < SIGNAL_SCAN_END_MIN) return "active";
+  if (m < s.foClose) return "caution";
   return "closed";
 }
 
 function getNextSignalTime() {
-  const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
-  const hhmm = now.getHours().toString().padStart(2,"0") + ":" + now.getMinutes().toString().padStart(2,"0");
   const phase = getMarketPhase();
-  if (phase === "pre") return "10:30 IST (market opens 9:15, observation until 10:30)";
+  if (phase === "pre") return "Continuous scan starts at 10:30 IST";
   if (phase === "observation") {
-    const minLeft = 630 - (now.getHours() * 60 + now.getMinutes());
-    return `10:30 IST — 1st Signal (observation window: ${minLeft}m remaining)`;
+    const now = istNow();
+    const minLeft = Math.max(0, SIGNAL_SCAN_START_MIN - now.mins);
+    return `Continuous scan starts 10:30 IST · ${minLeft}m remaining`;
   }
-  if (phase === "caution") return "No more signals today — avoid new entries after 14:30";
-  if (phase === "closed")  return "Next trading day — 10:30 IST";
-  for (const t of SIGNAL_TIMES) {
-    if (t > hhmm) return `${t} IST — ${SIGNAL_CONTEXT[t]?.label || ""}`;
-  }
-  return "10:30 IST tomorrow";
+  if (phase === "caution") return "No fresh entries after 14:45 IST · monitoring only";
+  if (phase === "closed") return "Next trading day · continuous scan from 10:30 IST";
+  return `Continuous scan every ${Math.round(SIGNAL_SCAN_INTERVAL_MS / 1000)}s · review checkpoints ${SIGNAL_TIMES.join(" · ")} IST`;
 }
 
-// The scheduler checks every 15 seconds and retries each slot for five minutes.
-// Capture requirements below decide whether the page has enough observed data.
+// Kept for legacy signal-state restoration. New evaluations use a timestamped
+// scan key, not one of the fixed review checkpoints.
 function currentSignalSlot() {
-  const now = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" }));
-  const mins = now.getHours() * 60 + now.getMinutes();
+  const now = istNow();
+  const mins = now.mins;
   for (const t of SIGNAL_TIMES) {
     const [h, m] = t.split(":").map(Number);
     const sm = h * 60 + m;
@@ -4512,24 +4532,38 @@ function currentSignalSlot() {
   return null;
 }
 
-function isSignalTime() {
+function isContinuousSignalWindow() {
   const s = getMarketSession();
-  if (!s.isTradingDay) return false;
-  if (s.mins < 555 || s.mins > s.foClose) return false;
-  const slot = currentSignalSlot();
-  if (!slot || slot === lastSignalTime) return false;
-  // Another tab may have generated this slot while this tab was idle. Respect
-  // that persisted slot so two open tabs cannot both create a setup.
-  let stored = null;
-  try { stored = localStorage.getItem("marketDashboard.lastSignalSlot"); } catch {}
-  return slot !== stored;
+  return !!s.isTradingDay && s.mins >= SIGNAL_SCAN_START_MIN &&
+    s.mins < SIGNAL_SCAN_END_MIN && canRunSignalEngine();
+}
+
+function isSignalTime() { return isContinuousSignalWindow(); }
+
+// Prevent two visible tabs in the same browser profile from evaluating and
+// publishing the same continuous scan at the same time.
+function claimContinuousSignalScan() {
+  const now = Date.now();
+  let lease = null;
+  try { lease = JSON.parse(localStorage.getItem(SIGNAL_SCAN_LOCK_KEY) || "null"); } catch {}
+  if (lease?.date === todayIST() && lease.owner !== SIGNAL_TAB_ID &&
+      now - Number(lease.at || 0) < 90000) return false;
+  try { localStorage.setItem(SIGNAL_SCAN_LOCK_KEY, JSON.stringify({ date: todayIST(), at: now, owner: SIGNAL_TAB_ID })); }
+  catch { /* scanning can continue if storage is unavailable */ }
+  return true;
+}
+
+function currentContinuousScanKey() {
+  const now = istNow();
+  const hh = String(Math.floor(now.mins / 60)).padStart(2, "0");
+  const mm = String(now.mins % 60).padStart(2, "0");
+  return `${todayIST()}|${hh}:${mm}`;
 }
 
 /* ─── SIGNAL STATE (refresh-safe) ─────────────────────────────────────
-   A scheduled signal is computed once per slot and then cached. A page
-   refresh restores that exact signal (same strike, same planned levels,
-   same 15-minute expiry) instead of recomputing a fresh setup at the
-   current minute. */
+   The latest continuous-scan signal is cached. A page refresh restores the
+   exact signal (same strike, planned levels and 15-minute expiry) instead of
+   manufacturing a new setup at the current minute. */
 function persistSignalState(sig, inputs) {
   if (!sig || !inputs) return;
   try {
@@ -4610,7 +4644,7 @@ function restoreSignalOnLoad() {
   const wasExpired = !!sig.expiresAt && Date.now() > +sig.expiresAt;
   if (wasExpired) {
     sig.actionable = false;
-    sig.waitReason = "15-minute entry window expired — waiting for the next scheduled signal";
+    sig.waitReason = "15-minute entry window expired — waiting for the next continuous scan";
     sig.cardClass = "wait";
   }
   try {
@@ -6125,7 +6159,8 @@ function computeSetupQuality(sig, inputs, ctx = {}) {
   }
 
   let label, color;
-  if (finalScore >= 8)      { label = "A/A+ Setup — normal-size candidate (manual sizing)"; color = "#22c55e"; }
+  if (finalScore >= 10)     { label = "A+ Setup — candidate (manual sizing)"; color = "#16a34a"; }
+  else if (finalScore >= 8) { label = "A Setup — candidate (manual sizing)"; color = "#22c55e"; }
   else if (finalScore >= 6) { label = "B Setup — reduced-size candidate (manual sizing)"; color = "#84cc16"; }
   else if (finalScore >= 4) { label = "C Setup — paper only (not executable)";      color = "#f59e0b"; }
   else if (finalScore >= 2) { label = "D Setup — paper only / no trade (not executable)";           color = "#f97316"; }
@@ -6501,7 +6536,7 @@ function renderSignal(sig, inputs, logEvent = true) {
   }
   if (sig.type) renderActualEntryNote(sig);
 
-  // Log it only when this is a real scheduled signal (not on page-load render)
+  // Log it only when this is a newly published directional signal (not every continuous re-check)
   if (logEvent && (sig.type || sig.direction === "SKIP" || sig.direction === "SIDEWAYS")) {
     addSignalLog(timeStr, sig, inputs);
     currentSignalAddPromise = tlogAddEntry(sig, inputs, prob);
@@ -6515,10 +6550,8 @@ function renderSignal(sig, inputs, logEvent = true) {
       }
       updateSignalEntryControls();
     }).catch(e => console.warn("Trading log write failed:", e));
-    if (sig.actionable !== false && sig.type) {
-      if (notificationsEnabled) fireNotification(sig, timeStr, prob);
-      playSignalSound(sig.type);
-    }
+    // A/A+ alerts are emitted only after the live option quote, option-quality
+    // and expected-move gates have passed in updateEntryPriceFromNSE().
   }
 
   if (!sig.expiresAt) sig.expiresAt = expiresAtMs;
@@ -7348,7 +7381,7 @@ async function tlogConfirmEntry(id, price) {
     entry.waitReason = "15-minute entry window expired — scrapped";
     renderTlog();
     tlogSaveAll().catch(() => {});
-    alert("This signal has expired. Wait for the next scheduled signal.");
+    alert("This signal has expired. Wait for the next continuous scan.");
     return false;
   }
   const open = getOpenPosition();
@@ -8014,50 +8047,127 @@ function addSignalLog(time, sig, inputs) {
   renderSignalHistory();
 }
 
-function fireNotification(sig, time, prob) {
-  if (!("Notification" in window) || Notification.permission !== "granted") return;
-  const title = `${sig.emoji} ${sig.direction} — Setup ${prob?.score ?? "?"}/10`;
-  const trend = sig.trend?.available ? ` · Trend ${sig.trend.state}` : "";
-  const body  = `${prob?.label ?? sig.confidence}${trend} · Strike: ${sig.primaryStrike ?? sig.atm} ${sig.type ?? ""} · ${time}\n${sig.strikeName.split("\n")[0]}`;
-  new Notification(title, { body, icon: "https://cdn-icons-png.flaticon.com/512/2534/2534461.png" });
+function saveSignalAlertPrefs() {
+  alertPrefs = { notifications: notificationsEnabled };
+  try { localStorage.setItem(SIGNAL_ALERT_PREFS_KEY, JSON.stringify(alertPrefs)); } catch {}
+  updateSignalAlertButtons();
 }
 
-function playSignalSound(type) {
+function updateSignalAlertButtons() {
+  const notifyBtn = document.getElementById("notifyToggleBtn");
+  if (notifyBtn) {
+    notifyBtn.textContent = notificationsEnabled ? "🔔 Notifications ON" : "🔔 Enable Notifications";
+    notifyBtn.classList.toggle("enabled", notificationsEnabled);
+  }
+  const soundBtn = document.getElementById("soundToggleBtn");
+  if (soundBtn) {
+    soundBtn.textContent = signalSoundEnabled ? "🔊 Sound ON" : "🔊 Enable Sound";
+    soundBtn.classList.toggle("enabled", signalSoundEnabled);
+  }
+}
+
+function fireNotification(sig, grade, time, prob, alertKey) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  const title = `${grade} ${sig.emoji || "📊"} ${sig.direction} · ${prob?.score ?? "?"}/10`;
+  const trend = sig.trend?.available ? ` · Trend ${sig.trend.state}` : "";
+  const strike = `${sig.primaryStrike ?? sig.atm} ${sig.type ?? ""}`.trim();
+  const body = `${grade} trade candidate · ${strike}${trend} · ${time} IST\n${String(sig.strikeName || "").split("\n")[0]}`;
+  try { new Notification(title, { body, tag: alertKey, renotify: false }); } catch (e) { console.warn("Notification failed:", e); }
+}
+
+function playSignalSound(grade = "A") {
   try {
-    const ctx = new (window.AudioContext || window.webkitAudioContext)();
-    const freqs = type === "CE" ? [523, 659, 784] : type === "PE" ? [784, 659, 523] : [523];
+    const AudioCtor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtor) return false;
+    if (!signalAudioContext) signalAudioContext = new AudioCtor();
+    const ctx = signalAudioContext;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    const freqs = grade === "A+" ? [659, 880, 1175] : [659, 880];
+    const start = ctx.currentTime + 0.03;
     freqs.forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.connect(gain); gain.connect(ctx.destination);
-      osc.frequency.value = freq;
+      const at = start + i * (grade === "A+" ? 0.13 : 0.17);
+      const duration = grade === "A+" ? 0.24 : 0.22;
       osc.type = "sine";
-      gain.gain.setValueAtTime(0.3, ctx.currentTime + i * 0.15);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + i * 0.15 + 0.3);
-      osc.start(ctx.currentTime + i * 0.15);
-      osc.stop(ctx.currentTime + i * 0.15 + 0.3);
+      osc.frequency.setValueAtTime(freq, at);
+      osc.connect(gain); gain.connect(ctx.destination);
+      gain.gain.setValueAtTime(0.0001, at);
+      gain.gain.linearRampToValueAtTime(0.16, at + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0001, at + duration);
+      osc.start(at);
+      osc.stop(at + duration + 0.02);
     });
+    return true;
+  } catch (e) {
+    console.warn("Signal sound unavailable:", e);
+    return false;
+  }
+}
+
+function maybeAlertQualifiedSignal(sig) {
+  const prob = sig?.prob;
+  const score = Number(prob?.score);
+  const grade = score >= 10 ? "A+" : score >= 8 ? "A" : null;
+  const activeSignal = getActiveSignal();
+  const activeIsThisSignal = !!activeSignal && !!currentSignalTlogId &&
+    String(activeSignal.id) === String(currentSignalTlogId);
+  const valid = !!grade && sig?.type && sig.actionable === true &&
+    sig.entryLive === true && sig.optionQ?.ok === true &&
+    Number.isFinite(Number(sig.emRatio)) && Number(sig.emRatio) <= 1.2 &&
+    sig.quoteValidation?.ok === true && !sig.entryLocked &&
+    (!sig.expiresAt || Number(sig.expiresAt) > Date.now()) &&
+    !getOpenPosition() && (!activeSignal || activeIsThisSignal);
+  if (!valid || (!notificationsEnabled && !signalSoundEnabled)) return;
+
+  const alertKey = `${todayIST()}|${sig.type}|${sig.primaryStrike}|${grade}`;
+  let history = {};
+  try { history = JSON.parse(localStorage.getItem(SIGNAL_ALERT_HISTORY_KEY) || "{}"); } catch {}
+  const lastAt = Number(history[alertKey]) || 0;
+  if (Date.now() - lastAt < SIGNAL_VALIDITY_MIN * 60000) return;
+  history[alertKey] = Date.now();
+  try {
+    const entries = Object.entries(history).sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 60);
+    localStorage.setItem(SIGNAL_ALERT_HISTORY_KEY, JSON.stringify(Object.fromEntries(entries)));
   } catch {}
+
+  const now = istNow();
+  const time = `${String(Math.floor(now.mins / 60)).padStart(2, "0")}:${String(now.mins % 60).padStart(2, "0")}`;
+  if (signalSoundEnabled) playSignalSound(grade);
+  if (notificationsEnabled) fireNotification(sig, grade, time, prob, alertKey);
 }
 
 async function toggleNotifications() {
   const btn = document.getElementById("notifyToggleBtn");
   if (!notificationsEnabled) {
-    if ("Notification" in window) {
-      const perm = await Notification.requestPermission();
-      if (perm === "granted") {
-        notificationsEnabled = true;
-        btn.textContent = "🔔 Alerts ON";
-        btn.classList.add("enabled");
-        new Notification("✅ Nifty Signal Alerts Enabled", { body: "You'll be notified at each signal time during market hours." });
-      } else {
-        btn.textContent = "❌ Permission Denied";
-      }
+    if (!("Notification" in window)) {
+      if (btn) btn.textContent = "Notifications unsupported";
+      return;
+    }
+    const perm = await Notification.requestPermission();
+    if (perm === "granted") {
+      notificationsEnabled = true;
+      saveSignalAlertPrefs();
+      try { new Notification("Nifty A/A+ Alerts Enabled", { body: "You'll be notified when a fresh, validated A or A+ setup appears." }); } catch {}
+    } else if (btn) {
+      btn.textContent = perm === "denied" ? "❌ Notifications blocked" : "🔔 Enable Notifications";
     }
   } else {
     notificationsEnabled = false;
-    btn.textContent = "🔔 Enable Alerts";
-    btn.classList.remove("enabled");
+    saveSignalAlertPrefs();
+  }
+}
+
+function toggleSignalSound() {
+  if (!signalSoundEnabled) {
+    signalSoundEnabled = true;
+    saveSignalAlertPrefs();
+    // This click creates/resumes AudioContext within a user gesture, which
+    // browsers require before they permit later automatic alert sounds.
+    playSignalSound("A+");
+  } else {
+    signalSoundEnabled = false;
+    saveSignalAlertPrefs();
   }
 }
 
@@ -8113,21 +8223,20 @@ function renderSignalPaused() {
   if (live) live.disabled = true;
 }
 
-// Between scheduled slots there is no new signal. Keep any restored signal
-// visible; otherwise show the next slot and make clear that refresh does not
-// create a new setup.
+// Before the continuous scan window, keep any restored signal visible;
+// otherwise explain when the next scan window begins.
 function renderSignalIdle() {
   if (currentSignal) return;
   const next = getNextSignalTime();
   const banner = document.getElementById("sigWaitBanner");
   if (banner) {
     banner.style.display = "block";
-    banner.textContent = `⏸ No new signal until ${next}. Signals are generated only at scheduled slots; a page refresh does not create a new setup.`;
+    banner.textContent = `⏸ ${next}. Signals are evaluated continuously between the listed review checkpoints; a page refresh does not create a new setup.`;
   }
   const dir = document.getElementById("sigDirection");
   if (dir) { dir.textContent = "⏸ WAITING"; dir.style.color = "#f59e0b"; }
   const sub = document.getElementById("sigSubtitle");
-  if (sub) sub.textContent = `Next scheduled signal: ${next}`;
+  if (sub) sub.textContent = `Next scan window: ${next}`;
   const badge = document.getElementById("sigConfBadge");
   if (badge) { badge.textContent = "● WAITING"; badge.className = "sig-confidence conf-medium"; }
   const validity = document.getElementById("sigEntryValidity");
@@ -8159,43 +8268,53 @@ function signalSchedulerTick() {
     setSignalSchedulerStatus("paused · outside the active market session");
     return;
   }
+  if (!isContinuousSignalWindow()) {
+    const phase = getMarketPhase();
+    setSignalSchedulerStatus(phase === "observation"
+      ? "observing · continuous scans start at 10:30 IST"
+      : phase === "caution" ? "monitoring only · no fresh entries after 14:45 IST"
+      : `armed · ${getNextSignalTime()}`);
+    return;
+  }
   if (_bootstrapPromise) {
     setSignalSchedulerStatus("waiting for the initial market-data refresh to finish", "#f59e0b");
     return;
   }
-
-  const slotKey = currentSignalSlot();
-  if (!slotKey) {
-    setSignalSchedulerStatus(`armed · next ${getNextSignalTime()}`);
+  if (signalEngineBusy) {
+    setSignalSchedulerStatus("scanning · waiting for market-data response", "#f59e0b");
+    return;
+  }
+  const elapsed = Date.now() - lastSignalScanAt;
+  if (elapsed < SIGNAL_SCAN_INTERVAL_MS) {
+    const wait = Math.max(1, Math.ceil((SIGNAL_SCAN_INTERVAL_MS - elapsed) / 1000));
+    setSignalSchedulerStatus(`active · next evaluation in ${wait}s · checkpoints are review-only`, "#22c55e");
     return;
   }
 
-  const slotTime = slotKey.split("|")[1] || "scheduled";
-  if (!isSignalTime()) {
-    setSignalSchedulerStatus(`${slotTime} slot already processed · monitoring next slot`);
-    return;
-  }
-  const capture = getSignalCaptureReadiness(slotKey);
+  // Keep the original first-signal observation standard: 60 minutes of fresh,
+  // same-day NSE observations in this visible tab before any signal is scored.
+  const capture = getSignalCaptureReadiness(`${todayIST()}|10:30`);
   if (!capture.ready) {
     setSignalSchedulerStatus(`waiting for observed capture · ${capture.reason}`, "#f59e0b");
-    renderSignalDataNeeded(slotKey, capture);
-    return;
-  }
-  if (signalEngineBusy) {
-    setSignalSchedulerStatus(`checking ${slotTime} · waiting for market-data response`, "#f59e0b");
+    renderSignalDataNeeded(`${todayIST()}|${currentContinuousScanKey().split("|")[1]}`, capture);
     return;
   }
 
-  setSignalSchedulerStatus(`auto-checking ${slotTime} · retries every 15s within its 5-minute window`, "#22c55e");
-  runSignalEngine(false, true).catch(error => {
-    console.error("Scheduled signal check failed:", error);
-    setSignalSchedulerStatus(`${slotTime} check failed · will retry while the slot is open`, "#f59e0b");
+  if (!claimContinuousSignalScan()) {
+    setSignalSchedulerStatus("another tab is handling the current scan · this tab will keep monitoring", "var(--muted2)");
+    return;
+  }
+  lastSignalScanAt = Date.now();
+  const scanKey = currentContinuousScanKey();
+  setSignalSchedulerStatus(`continuous evaluation ${scanKey.split("|")[1]} · validating live NSE data`, "#22c55e");
+  runSignalEngine(false, true, scanKey).catch(error => {
+    console.error("Continuous signal scan failed:", error);
+    setSignalSchedulerStatus(`scan failed · next retry in about ${Math.round(SIGNAL_SCAN_INTERVAL_MS / 1000)}s`, "#f59e0b");
   });
 }
-
 // Main signal runner — gathers all live data and computes signal
-// logEvent=false on page load (render only); true for scheduled signal minutes.
-async function runSignalEngine(force = false, logEvent = false) {
+// logEvent=false on page load (render only); true for a continuous market scan.
+async function runSignalEngine(force = false, logEvent = false, evaluationKey = null) {
   if (signalEngineBusy) return;
   const expiryForSignal = getTargetExpiry();
   if (!expiryForSignal.calendarComplete) {
@@ -8208,14 +8327,13 @@ async function runSignalEngine(force = false, logEvent = false) {
   }
   if (!force && !getMarketSession().isTradingDay) return;
 
-  const scheduledSlot = force ? null : currentSignalSlot();
-  if (!force && (!scheduledSlot || !isSignalTime())) return;
+  const scheduledSlot = force ? null : (evaluationKey || currentContinuousScanKey());
+  if (!force && (!isContinuousSignalWindow() || !logEvent)) return;
 
-  // Check the browser-tab capture window before marking this slot as used.
-  // A late-opened page must not borrow the whole day's historical candles and
-  // pretend it observed the opening session itself.
+  // Require the original 60-minute live observation window before the first
+  // continuous scan; never substitute cached historical candles for capture.
   if (logEvent && scheduledSlot) {
-    const capture = getSignalCaptureReadiness(scheduledSlot);
+    const capture = getSignalCaptureReadiness(`${todayIST()}|10:30`);
     if (!capture.ready) {
       setSignalSchedulerStatus(`waiting for observed capture · ${capture.reason}`, "#f59e0b");
       renderSignalDataNeeded(scheduledSlot, capture);
@@ -8228,8 +8346,8 @@ async function runSignalEngine(force = false, logEvent = false) {
     setSignalSchedulerStatus(`checking ${scheduledSlot.split("|")[1]} · validating live NSE data`, "#f59e0b");
   }
   try {
-    // Scheduled signals must use a fresh same-day NSE index snapshot. Do not
-    // score with stale DOM text, yesterday's close or a hard-coded VIX value.
+    // Every continuous evaluation must use a fresh same-day NSE index snapshot.
+    // Do not score with stale DOM text, yesterday's close or a hard-coded VIX value.
     const rows = await getAllIndices(30000);
     const nRow = findIndex(rows, "NIFTY 50");
     const vRow = findIndex(rows, "INDIA VIX");
@@ -8304,7 +8422,7 @@ async function runSignalEngine(force = false, logEvent = false) {
     // the entry trigger. If either feed is incomplete, publish a clear hold,
     // not a directional signal based on partial or borrowed history.
     if (logEvent && scheduledSlot) {
-      const capture = getSignalCaptureReadiness(scheduledSlot);
+      const capture = getSignalCaptureReadiness(`${todayIST()}|10:30`);
       const m15 = ictx?.todayBars?.length || 0;
       const m5 = trigger?.bars || 0;
       const m15AgeAtDecision = Number(ictx?.latest15AgeMin) + Math.max(0, Date.now() - _ictxTs) / 60000;
@@ -8324,43 +8442,56 @@ async function runSignalEngine(force = false, logEvent = false) {
         renderSignalDataNeeded(scheduledSlot, blockedReadiness);
         return;
       }
-      // A slow data response that arrives after this slot's retry window has
-      // closed is not allowed to generate a late signal.
-      if (currentSignalSlot() !== scheduledSlot) {
-        setSignalSchedulerStatus(`${scheduledSlot.split("|")[1]} retry window elapsed · no late signal generated`, "#f59e0b");
-        renderSignalDataNeeded(scheduledSlot, { ...capture, ready: false,
-          reason: "More data needed: the scheduled evaluation window elapsed while market data was loading." });
+      // If data fetching crosses the entry cutoff, do not publish a late signal.
+      if (!isContinuousSignalWindow()) {
+        setSignalSchedulerStatus("scan completed outside the fresh-entry window · no signal published", "#f59e0b");
         return;
       }
     }
 
     const inputs = { spot, prevClose, dayChg, dayChgPct, vix, vixPercentile, pcr, pcrIsReal, adRatio, breadthPct, gapPct, ivRank: null, srScorePenalty: srCtx.srScorePenalty, volScore: volData.volScore, volLabel: volData.volLabel, trend, trigger, dayType, sr: srCtx, srLevels, event: eventRisk };
     const sig = computeSignal(inputs);
-    sig.slotKey = logEvent ? scheduledSlot : (currentSignalSlot() || null);
-    sig.generatedAt = Date.now();
-    sig.displayUntil = signalDisplayEndTs(todayIST());
-    sig.expiresAt = sig.generatedAt + SIGNAL_VALIDITY_MIN * 60000;
+    if (!sig.type) {
+      setSignalSchedulerStatus(`scan ${scheduledSlot?.split("|")[1] || "complete"} · no directional setup; waiting for the next evaluation`, "var(--muted2)");
+      return;
+    }
 
-    // Consume the slot only after all required data has been gathered and the
-    // signal has been built successfully. Failed fetches can retry in-window.
-    if (logEvent && scheduledSlot) {
-      lastSignalTime = scheduledSlot;
-      try { localStorage.setItem("marketDashboard.lastSignalSlot", lastSignalTime); } catch {}
+    const previousSignal = currentSignal;
+    const sameSetup = !!previousSignal?.type && previousSignal.type === sig.type &&
+      previousSignal.direction === sig.direction && Number(previousSignal.primaryStrike) === Number(sig.primaryStrike);
+    const previousStillValid = sameSetup && Number(previousSignal.expiresAt) > Date.now();
+    const publishNewSignal = !previousStillValid;
+    if (previousStillValid) {
+      // Re-evaluate the same setup without resetting its original 15-minute
+      // entry deadline or adding another Trading Log row every scan.
+      sig.generatedAt = previousSignal.generatedAt;
+      sig.expiresAt = previousSignal.expiresAt;
+      sig.slotKey = previousSignal.slotKey || scheduledSlot;
+      sig.entryLocked = !!previousSignal.entryLocked;
+    } else {
+      sig.generatedAt = Date.now();
+      sig.expiresAt = sig.generatedAt + SIGNAL_VALIDITY_MIN * 60000;
+      sig.slotKey = scheduledSlot;
     }
-    renderSignal(sig, inputs, logEvent);
-    if (logEvent && scheduledSlot) {
-      setSignalSchedulerStatus(`signal evaluated for ${scheduledSlot.split("|")[1]} · next ${getNextSignalTime()}`, "#22c55e");
+    sig.displayUntil = signalDisplayEndTs(todayIST());
+
+    const previousTlogId = previousStillValid ? currentSignalTlogId : null;
+    const previousAddPromise = previousStillValid ? currentSignalAddPromise : null;
+    renderSignal(sig, inputs, publishNewSignal);
+    if (previousStillValid) {
+      currentSignalTlogId = previousTlogId;
+      if (previousAddPromise) {
+        previousAddPromise.then(entry => {
+          if (currentSignal === sig && !currentSignalTlogId && entry?.id) currentSignalTlogId = entry.id;
+        }).catch(() => {});
+      }
     }
+    persistSignalState(sig, inputs);
+    setSignalSchedulerStatus(`${publishNewSignal ? "new setup evaluated" : "existing setup rechecked"} at ${scheduledSlot?.split("|")[1] || "now"} · next scan in about 60s`, "#22c55e");
   } catch (e) {
     console.error("Signal engine error:", e);
     if (logEvent && scheduledSlot) {
-      setSignalSchedulerStatus(`${scheduledSlot.split("|")[1]} data check failed · retrying if the slot remains open`, "#f59e0b");
-    }
-    if (logEvent && scheduledSlot) {
-      const capture = getSignalCaptureReadiness(scheduledSlot);
-      renderSignalDataNeeded(scheduledSlot, { ...capture, ready: false,
-        reason: "More data needed: one or more market-data feeds failed during this evaluation." },
-        "The scheduler will retry while the 5-minute slot window remains open.");
+      setSignalSchedulerStatus(`data check failed at ${scheduledSlot.split("|")[1]} · retrying on the next continuous scan`, "#f59e0b");
     }
   } finally {
     signalEngineBusy = false;
@@ -8382,22 +8513,21 @@ function initSignalEngine() {
   updateSignalCaptureStatus();
   updateSignalRetentionStatus();
   // Open-position tracking is scheduled by startIntervals(). The independent
-  // signal scheduler below owns scheduled signal evaluation and checks its own
+  // signal scheduler below owns continuous signal evaluation and checks its
   // market-hours and tab-visibility gates.
   setInterval(tlogExpireSignals, 60000);
   setTimeout(() => { if (canRunSignalEngine()) fastQuoteTick(); }, 15000);
 
-  // Restore the exact scheduled signal for this slot. Never force a fresh
-  // computation on page load: that is what used to create a new PE setup on
-  // every refresh at an arbitrary minute.
+  // Restore the exact latest signal on page load. Never force a fresh
+  // computation on refresh; the continuous scheduler performs the next scan.
   const restored = restoreSignalOnLoad();
   if (!restored) {
     if (!canRunSignalEngine()) renderSignalPaused();
-    else if (!isSignalTime()) renderSignalIdle();
+    else if (!isContinuousSignalWindow()) renderSignalIdle();
   }
-  // The independent scheduler below handles initial and subsequent checks.
-  // Do not launch a second one-off runner here, which could race its first tick.
-  if (!currentSignal && !currentSignalSlot()) renderSignalIdle();
+  updateSignalAlertButtons();
+  // The independent continuous scheduler owns all signal evaluations.
+  if (!currentSignal && !isContinuousSignalWindow()) renderSignalIdle();
 }
 
 /* ─── DATA MODE MANAGER ─── */
@@ -8492,7 +8622,7 @@ function startIntervals() {
   intervals.fii     = setInterval(trackedLoadFIIDII,       fiiMs);
   intervals.ann     = setInterval(trackedLoadAnnouncements, annMs);
   intervals.news    = setInterval(loadAllNews,             newsMs);
-  // The scheduled signal evaluator has its own timer at boot. It is not
+  // The continuous signal evaluator has its own timer at boot. It is not
   // cleared/restarted with the wider dashboard refresh interval group.
   // Fast path: tiny quote refresh + open-position tracking.
   intervals.track   = setInterval(fastQuoteTick, 15000);
@@ -8818,6 +8948,7 @@ async function updateEntryPriceFromNSE(sig, inputs) {
       const p = computeSetupQuality(sig, inputs, sig.probCtx);
       renderProbabilityScore(p);
       sig.prob = p;
+      maybeAlertQualifiedSignal(sig);
     }
 
     if (currentSignal === sig) persistSignalState(sig, inputs);
@@ -8835,8 +8966,7 @@ async function updateEntryPriceFromNSE(sig, inputs) {
 }
 
 // Lightweight 15-second refresh: updates the displayed premium without
-// rebuilding SL/targets or re-grading. Full scheduled strategy evaluations
-// run separately at their configured signal slots.
+// rebuilding SL/targets or re-grading. Full strategy evaluations run separately on the continuous one-minute scan cadence.
 async function refreshSignalLiveQuote(sig) {
   if (!sig?.type || !sig?.primaryStrike) return;
   // A prior failed quote or failed option-quality/expected-move check needs
@@ -9042,7 +9172,7 @@ async function confirmSignalEntry() {
     sig.waitReason = "15-minute entry window expired — scrapped";
     updateSignalEntryControls();
     persistSignalState(sig, inputs);
-    alert("This signal has expired. Wait for the next scheduled signal.");
+    alert("This signal has expired. Wait for the next continuous scan.");
     return;
   }
   if (sig.actionable === false) {
@@ -9057,7 +9187,7 @@ async function confirmSignalEntry() {
   const triggerAgeMs = triggerCloseAt > 0 ? Date.now() - triggerCloseAt : Infinity;
   if (!Number.isFinite(triggerAgeMs) || triggerAgeMs < -30000 || triggerAgeMs > 10 * 60000) {
     sig.actionable = false;
-    sig.waitReason = "5-minute confirmation candle is stale or missing. Wait for a fresh scheduled signal.";
+    sig.waitReason = "5-minute confirmation candle is stale or missing. Wait for a fresh continuous evaluation.";
     updateSignalEntryControls(); persistSignalState(sig, inputs);
     alert(sig.waitReason); return;
   }
@@ -9073,7 +9203,7 @@ async function confirmSignalEntry() {
     return;
   }
   if (sig.entryLocked) {
-    alert("This signal has already been taken. Wait for the next scheduled signal.");
+    alert("This signal has already been taken. Wait for the next continuous evaluation.");
     return;
   }
   const price = parseFloat(document.getElementById("sigEntryInput")?.value);
@@ -9195,8 +9325,9 @@ window.addEventListener("storage", (e) => {
 applyTrafficSchedule("boot");
 trafficTick();
 
-// Dedicated signal scheduler: remains independent of general dashboard data
-// refreshes. It is gated by market day, session, visibility and slot validity.
+// Dedicated continuous signal scheduler: independent from general dashboard
+// refreshes. It scans once per minute between 10:30 and 14:45 IST, while the
+// six displayed times remain review checkpoints only.
 if (window._signalSchedulerInterval) clearInterval(window._signalSchedulerInterval);
 window._signalSchedulerInterval = setInterval(signalSchedulerTick, 15000);
 signalSchedulerTick();

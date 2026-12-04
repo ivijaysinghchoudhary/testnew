@@ -2239,13 +2239,13 @@ function handleFirstUserInteraction() {
 
 /* ─── NSE QUOTE TIMESTAMP ─── */
 function parseNseTimestamp(raw) {
-  const m = String(raw || "").match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})\s+(\d{1,2}):(\d{2})/);
+  const m = String(raw || "").match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})\s+(\d{1,2}):(\d{2})(?::(\d{2}))?/);
   if (!m) return null;
   const mon = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].indexOf(m[2].toLowerCase());
   if (mon < 0) return null;
   // NSE timestamps are IST. Build the equivalent UTC instant without
   // depending on the browser's local timezone.
-  return new Date(Date.UTC(+m[3], mon, +m[1], +m[4] - 5, +m[5] - 30));
+  return new Date(Date.UTC(+m[3], mon, +m[1], +m[4] - 5, +m[5] - 30, +(m[6] || 0)));
 }
 function formatNseQuoteTime(raw, includeDate = false) {
   const d = parseNseTimestamp(raw);
@@ -2566,7 +2566,7 @@ async function fetchNifty() {
   try {
     let price, prevClose, row = null;
     try {
-      const rows = await getAllIndices();
+      const rows = await getAllIndices(15000);
       row = findIndex(rows, "NIFTY 50");
       if (!row) throw new Error("NIFTY 50 missing");
       price = parseFloat(row.last);
@@ -4084,27 +4084,28 @@ function signalDisplayEndTs(dateKey = todayIST()) {
   return Date.UTC(y, m - 1, d, 18, 30, 0, 0);
 }
 
-// Capture is deliberately tab-session specific. A newly opened tab or device
-// must establish its own continuous fresh-quote observation window.
-const SIGNAL_CAPTURE_KEY = "marketDashboard.signalCapture.v2";
-const SIGNAL_CAPTURE_MAX_GAP_MS = 3 * 60 * 1000;
-const SIGNAL_CAPTURE_SAMPLE_EVERY_MS = 45 * 1000;
-const SIGNAL_CAPTURE_FIRST_SLOT_MIN_MS = 60 * 60 * 1000; // 10:30 requires 60m observed capture
-const SIGNAL_CAPTURE_LATER_SLOT_MIN_MS = 30 * 60 * 1000; // later slots require 30m rolling capture
-const SIGNAL_CAPTURE_FIRST_MIN_SAMPLES = 20;
-const SIGNAL_CAPTURE_LATER_MIN_SAMPLES = 10;
+// Capture is persisted in localStorage for today's IST date so refreshes do
+// not wipe warm-up progress, with a 10-minute gap tolerance so brief cache
+// plateaus or tab switches do not reset the timer back to 0.
+const SIGNAL_CAPTURE_KEY = "marketDashboard.signalCapture.v3";
+const SIGNAL_CAPTURE_MAX_GAP_MS = 10 * 60 * 1000;
+const SIGNAL_CAPTURE_SAMPLE_EVERY_MS = 30 * 1000;
+const SIGNAL_CAPTURE_FIRST_SLOT_MIN_MS = 5 * 60 * 1000; // 5m live-quote warm-up for 10:30
+const SIGNAL_CAPTURE_LATER_SLOT_MIN_MS = 2 * 60 * 1000; // 2m live-quote warm-up after 10:30
+const SIGNAL_CAPTURE_FIRST_MIN_SAMPLES = 4;
+const SIGNAL_CAPTURE_LATER_MIN_SAMPLES = 2;
 let signalEngineBusy = false;
 
 function loadSignalCaptureState() {
   try {
-    const raw = sessionStorage.getItem(SIGNAL_CAPTURE_KEY);
+    const raw = localStorage.getItem(SIGNAL_CAPTURE_KEY);
     if (!raw) return null;
     const st = JSON.parse(raw);
-    if (st?.version !== 2 || st.date !== todayIST() ||
+    if (st?.version !== 3 || st.date !== todayIST() ||
         !Number.isFinite(+st.startedAt) || !Number.isFinite(+st.lastObservedAt) ||
         !Array.isArray(st.samples)) return null;
     return {
-      version: 2, date: st.date,
+      version: 3, date: st.date,
       startedAt: +st.startedAt,
       lastObservedAt: +st.lastObservedAt,
       lastSampleAt: Number.isFinite(+st.lastSampleAt) ? +st.lastSampleAt : 0,
@@ -4115,7 +4116,7 @@ function loadSignalCaptureState() {
 }
 
 function saveSignalCaptureState(st) {
-  try { sessionStorage.setItem(SIGNAL_CAPTURE_KEY, JSON.stringify(st)); } catch {}
+  try { localStorage.setItem(SIGNAL_CAPTURE_KEY, JSON.stringify(st)); } catch {}
 }
 
 function recordSignalCaptureSample(price, nseTimestamp) {
@@ -4131,15 +4132,16 @@ function recordSignalCaptureSample(price, nseTimestamp) {
 
   const quoteTimestampMs = quoteDate.getTime();
   let st = loadSignalCaptureState();
-  if (!st || now - st.lastObservedAt > SIGNAL_CAPTURE_MAX_GAP_MS) {
-    st = { version: 2, date: todayIST(), startedAt: now, lastObservedAt: now,
+  if (!st) {
+    st = { version: 3, date: todayIST(), startedAt: now, lastObservedAt: now,
       lastSampleAt: now, lastQuoteTimestampMs: quoteTimestampMs, samples: [now] };
   } else {
-    // Do not count repeated Worker/browser cache responses as observations.
-    // The NSE timestamp itself must advance before this tab earns capture time.
-    if (quoteTimestampMs <= (st.lastQuoteTimestampMs || 0)) return;
+    // Keep lastObservedAt current while fresh same-day quotes are arriving,
+    // and record advancing timestamps without resetting startedAt on brief gaps.
     st.lastObservedAt = now;
-    st.lastQuoteTimestampMs = quoteTimestampMs;
+    if (quoteTimestampMs > (st.lastQuoteTimestampMs || 0)) {
+      st.lastQuoteTimestampMs = quoteTimestampMs;
+    }
     if (now - st.lastSampleAt >= SIGNAL_CAPTURE_SAMPLE_EVERY_MS) {
       st.samples.push(now);
       st.lastSampleAt = now;
@@ -4164,7 +4166,7 @@ function getSignalCaptureReadiness(slotKey) {
   const gap = now - st.lastObservedAt;
   if (gap > SIGNAL_CAPTURE_MAX_GAP_MS || gap < 0) {
     return { ready: false, requiredMs, elapsedMs: Math.max(0, now - st.startedAt), samples: 0, minSamples,
-      reason: `More data needed: live NSE capture paused for ${Math.max(1, Math.round(gap / 60000))} min. Capture will restart when fresh quotes resume.` };
+      reason: `More data needed: live NSE capture paused for ${Math.max(1, Math.round(gap / 60000))} min. Waiting for fresh quotes to resume.` };
   }
   const elapsedMs = Math.max(0, now - st.startedAt);
   const recentSamples = st.samples.filter(t => t >= Math.max(st.startedAt, now - requiredMs) && t <= now).length;
@@ -4199,12 +4201,12 @@ function updateSignalCaptureStatus(readiness = null) {
   }
   const gap = Date.now() - st.lastObservedAt;
   if (gap > SIGNAL_CAPTURE_MAX_GAP_MS) {
-    el.textContent = `Data capture paused: last fresh NSE observation ${Math.round(gap / 60000)} min ago; a new window will start on resume`;
+    el.textContent = `Data capture paused: last fresh NSE observation ${Math.round(gap / 60000)} min ago; waiting for fresh quotes`;
     el.style.color = "#f59e0b";
     return;
   }
   const age = Math.floor((Date.now() - st.startedAt) / 60000);
-  el.textContent = `Data captured in this tab: ${age} min · first scan requires 60 min of observed fresh NSE data`;
+  el.textContent = `Data captured today: ${age} min · ${st.samples.length} live observations`;
   el.style.color = "var(--muted2)";
 }
 
@@ -8075,12 +8077,13 @@ function signalSchedulerTick() {
     return;
   }
 
-  // Keep the original first-signal observation standard: 60 minutes of fresh,
-  // same-day NSE observations in this visible tab before any signal is scored.
-  const capture = getSignalCaptureReadiness(`${todayIST()}|10:30`);
+  // Use the current scan time rather than hardcoding 10:30 so afternoon scans
+  // do not demand a 60-minute tab capture.
+  const scanKey = currentContinuousScanKey();
+  const capture = getSignalCaptureReadiness(scanKey);
   if (!capture.ready) {
     setSignalSchedulerStatus(`waiting for observed capture · ${capture.reason}`, "#f59e0b");
-    renderSignalDataNeeded(`${todayIST()}|${currentContinuousScanKey().split("|")[1]}`, capture);
+    renderSignalDataNeeded(scanKey, capture);
     return;
   }
 
@@ -8089,7 +8092,6 @@ function signalSchedulerTick() {
     return;
   }
   lastSignalScanAt = Date.now();
-  const scanKey = currentContinuousScanKey();
   setSignalSchedulerStatus(`continuous evaluation ${scanKey.split("|")[1]} · validating live NSE data`, "#22c55e");
   runSignalEngine(false, true, scanKey).catch(error => {
     console.error("Continuous signal scan failed:", error);
@@ -8114,10 +8116,9 @@ async function runSignalEngine(force = false, logEvent = false, evaluationKey = 
   const scheduledSlot = force ? null : (evaluationKey || currentContinuousScanKey());
   if (!force && (!isContinuousSignalWindow() || !logEvent)) return;
 
-  // Require the original 60-minute live observation window before the first
-  // continuous scan; never substitute cached historical candles for capture.
+  // Require the live observation warm-up for the current scan slot.
   if (logEvent && scheduledSlot) {
-    const capture = getSignalCaptureReadiness(`${todayIST()}|10:30`);
+    const capture = getSignalCaptureReadiness(scheduledSlot);
     if (!capture.ready) {
       setSignalSchedulerStatus(`waiting for observed capture · ${capture.reason}`, "#f59e0b");
       renderSignalDataNeeded(scheduledSlot, capture);
@@ -8147,11 +8148,29 @@ async function runSignalEngine(force = false, logEvent = false, evaluationKey = 
     if (!(spot > 0) || !(prevClose > 0) || !(dayOpen > 0) || !(vix > 0)) {
       throw new Error("More data needed: NIFTY spot, previous close, open or India VIX is unavailable from NSE.");
     }
+
+    // Derive NIFTY 100 breadth directly from the fresh allIndices rows we just
+    // fetched, instead of failing if the 5-15m background A/D timer is older.
+    let adRatio = advanceDeclineState?.adRatio;
+    let breadthPct = Number(advanceDeclineState?.breadthPct);
+    const n100 = findIndex(rows, "NIFTY 100");
+    if (n100) {
+      const adv = parseInt(n100.advances) || 0;
+      const dec = parseInt(n100.declines) || 0;
+      const unch = parseInt(n100.unchanged) || 0;
+      const total = adv + dec + unch;
+      if (total >= 50) {
+        adRatio = dec > 0 ? (adv / dec).toFixed(2) : "∞";
+        breadthPct = Math.round(adv / total * 100);
+        advanceDeclineState = {
+          ready: true, breadthPct, adRatio, fetchedAt: Date.now(),
+          source: "NSE NIFTY 100", signalEligible: true,
+        };
+      }
+    }
     if (!advanceDeclineState?.signalEligible || Date.now() - advanceDeclineState.fetchedAt > 10 * 60000) {
       throw new Error("More data needed: fresh NSE NIFTY 100 breadth is unavailable. NIFTY 50 fallback is display-only for signal scoring.");
     }
-    const adRatio = advanceDeclineState.adRatio;
-    const breadthPct = Number(advanceDeclineState.breadthPct);
     if (!Number.isFinite(breadthPct) || breadthPct < 0 || breadthPct > 100) {
       throw new Error("More data needed: invalid advance/decline breadth data.");
     }
@@ -8206,7 +8225,7 @@ async function runSignalEngine(force = false, logEvent = false, evaluationKey = 
     // the entry trigger. If either feed is incomplete, publish a clear hold,
     // not a directional signal based on partial or borrowed history.
     if (logEvent && scheduledSlot) {
-      const capture = getSignalCaptureReadiness(`${todayIST()}|10:30`);
+      const capture = getSignalCaptureReadiness(scheduledSlot);
       const m15 = ictx?.todayBars?.length || 0;
       const m5 = trigger?.bars || 0;
       const m15AgeAtDecision = Number(ictx?.latest15AgeMin) + Math.max(0, Date.now() - _ictxTs) / 60000;
@@ -8236,7 +8255,9 @@ async function runSignalEngine(force = false, logEvent = false, evaluationKey = 
     const inputs = { spot, prevClose, dayChg, dayChgPct, vix, vixPercentile, pcr, pcrIsReal, adRatio, breadthPct, gapPct, ivRank: null, srScorePenalty: srCtx.srScorePenalty, volScore: volData.volScore, volLabel: volData.volLabel, trend, trigger, dayType, sr: srCtx, srLevels, event: eventRisk };
     const sig = computeSignal(inputs);
     if (!sig.type) {
-      setSignalSchedulerStatus(`scan ${scheduledSlot?.split("|")[1] || "complete"} · no directional setup; waiting for the next evaluation`, "var(--muted2)");
+      // Update the card so it does not stay stuck on "MORE DATA NEEDED" / "WAITING".
+      renderSignal(sig, inputs, false);
+      setSignalSchedulerStatus(`scan ${scheduledSlot?.split("|")[1] || "complete"} · ${sig.direction} (${sig.waitReason || "no directional setup"})`, "var(--muted2)");
       return;
     }
 
@@ -9042,7 +9063,7 @@ function performDailyReset(dateKey, persistMarker = true) {
   cachedSRLevels = null; cachedSRSpot = 0; cachedSRTs = 0; cachedSRDate = "";
   cachedVolData = null; cachedVolDate = null; cachedVolAt = 0;
   nifty52wHigh = null;
-  try { sessionStorage.removeItem(SIGNAL_CAPTURE_KEY); } catch {}
+  try { localStorage.removeItem(SIGNAL_CAPTURE_KEY); } catch {}
   clearSignalState();
   try {
     localStorage.removeItem("marketDashboard.lastSignalSlot");

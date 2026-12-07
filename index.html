@@ -1621,6 +1621,7 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
       <div class="sig-subtitle" id="sigSubtitle">Waiting for market data</div>
       <div id="sigConfBadge" class="sig-confidence conf-medium">● MEDIUM</div>
       <div id="sigWaitBanner" class="sig-wait-banner" style="display:none"></div>
+      <div id="setupMonitor" style="display:none;margin-bottom:10px"></div> <!-- r2:monitor -->
 
       <!-- Setup Quality Score (independent factors, not a win probability) -->
       <div class="prob-score-wrap" id="probScoreWrap" title="Setup quality = Trend 4 + DTE 2 + R:R 2 + Event risk 2. Independent of the signal score; not a win probability.">
@@ -1816,6 +1817,7 @@ body.low-data-mode #refreshBar { border-color: rgba(245,158,11,0.4); background:
     <div class="tlog-stat">Missed: <strong id="tlog-missed" style="color:var(--muted)">0</strong></div>
   </div>
   <div id="tlogByGrade" class="tlog-grade-stats">Grade stats will appear after closed trades.</div>
+  <div id="tlogShadow" class="tlog-grade-stats" style="border-top:0">Shadow tracking: no completed setups yet.</div> <!-- r2:shadow -->
 </div>
 
 <div class="section-label">Important Announcements</div>
@@ -1913,6 +1915,29 @@ const OPTION_QUOTE_URL = NSE_WORKER_URL ? NSE_WORKER_URL.replace(/\/+$/, "") + "
 // ⚠ NSE_HOLIDAYS below must be refreshed every January from the NSE holiday list.
 const NIFTY_LOT_SIZE = 65;
 const NSE_FO_CLOSE_1540_UNTIL = "2026-12-04";
+/* r2:timing */
+const MKT_TIMING = {
+  cashCloseMin: 930,          // regular equity continuous trading closes 15:30
+  niftyCloseMin: 945,         // NIFTY index derivatives, normal day: 15:45 (from 7-Dec-2026)
+  niftyExpiryCloseMin: 930,   // NIFTY contracts expiring that day: 15:30
+  stockFoCloseMin: 945,       // stock derivatives incl. expiry days: 15:45
+  lastEntryMin: 900,          // no fresh entries from 15:00
+  scanEndMin: 885,            // continuous scan ends 14:45 (existing slot design retained)
+  exitBufferMin: 5            // advisory time exit this many minutes before contract close
+};
+function contractCloseMin(expiryKey, dayKey) {
+  return expiryKey && dayKey && expiryKey === dayKey ? MKT_TIMING.niftyExpiryCloseMin : MKT_TIMING.niftyCloseMin;
+}
+const ENTRY_RULES = {
+  minDte: 3,                  // DTE 0-2 => fresh entries blocked
+  minGrade: 6,                // setup grade B (6/10) or better to be executable
+  lateEntryPct: 0.15,         // block PE this close to day low / CE this close to day high
+  cooldownMs: 45 * 60 * 1000, // one new setup per direction
+  noProgressMin: 60,          // exit rule: no progress after this long
+  noProgressPnl: -10,         // ...and premium at or below this % of entry
+  invalidateMovePct: 0.25     // index this % against the entry level => invalidation (2 scans)
+};
+
 // NSE's 2027 trading-holiday circular was not available as of 29-Nov-2026.
 // Update this date and NSE_HOLIDAYS when the official circular is published.
 const NSE_HOLIDAY_CALENDAR_THROUGH = "2026-12-31";
@@ -2014,14 +2039,14 @@ function getMarketSession() {
   const key = dateKey(now.date);
   const calendarUnverified = key > NSE_HOLIDAY_CALENDAR_THROUGH;
   const isHoliday = !isTradingDayDate(now.date);
-  const foClose = key <= NSE_FO_CLOSE_1540_UNTIL ? 940 : 945;
+  const foClose = key <= NSE_FO_CLOSE_1540_UNTIL ? 940 : MKT_TIMING.niftyCloseMin; /* r2:foclose */
   const expiryToday = dateKey(expiryDateForWeek(now.date)) === key;
   let status, cls;
   if (calendarUnverified)     { status = "⚠ NSE CALENDAR UNVERIFIED"; cls = "status-pre"; }
   else if (isHoliday)         { status = "● MARKET CLOSED"; cls = "status-closed"; }
   else if (now.mins < 540)    { status = "● MARKET CLOSED"; cls = "status-closed"; }
   else if (now.mins < 555)    { status = "● PRE-OPEN";      cls = "status-pre"; }
-  else if (now.mins <= 930)   { status = "● MARKET OPEN";   cls = "status-open"; }
+  else if (now.mins <= MKT_TIMING.cashCloseMin /* r2:cash1 */)   { status = "● MARKET OPEN";   cls = "status-open"; }
   else if (now.mins <= foClose){ status = "● F&O ONLY";     cls = "status-pre"; }
   else                        { status = "● MARKET CLOSED"; cls = "status-closed"; }
   return { ...now, status, cls, isHoliday: isHoliday || calendarUnverified, calendarUnverified, foClose, expiryToday, isTradingDay: !isHoliday && !calendarUnverified };
@@ -2060,7 +2085,7 @@ function getTrafficPhase() {
   if (!s.isTradingDay)      return { key: "closed",     label: "Market closed — auto-refresh off", poll: false };
   if (m < 540)              return { key: "before0900", label: "Auto-refresh starts at 09:00 IST",   poll: false };
   if (m < 555)              return { key: "preopen",    label: "Pre-open refresh",                   poll: true  };
-  if (m <= 930)             return { key: "open",       label: "Market open — normal refresh",       poll: true  };
+  if (m <= MKT_TIMING.cashCloseMin /* r2:cash2 */)             return { key: "open",       label: "Market open — normal refresh",       poll: true  };
   if (m <= s.foClose)       return { key: "fno",        label: "F&O session — position tracking",    poll: true  };
   if (m <= 950)             return { key: "postclose",  label: "Final refresh window",               poll: false };
   if (m >= 1140 && m <= 1200) return { key: "fii",      label: "FII/DII evening window",             poll: false };
@@ -4072,7 +4097,7 @@ const SIGNAL_STATE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const SIGNAL_SLOT_GRACE_MIN = 5; // retained for legacy signal-state compatibility
 const SIGNAL_SCAN_INTERVAL_MS = 60 * 1000;
 const SIGNAL_SCAN_START_MIN = 630; // retain the 10:30 observation threshold
-const SIGNAL_SCAN_END_MIN = 885;   // no fresh entries after 14:45 IST
+const SIGNAL_SCAN_END_MIN = MKT_TIMING.scanEndMin; /* r2:scanend */   // no fresh entries after 14:45 IST
 let lastSignalScanAt = 0;
 const SIGNAL_HISTORY_LS_KEY = "marketDashboard.signalHistory.v1";
 // Keep every generated signal visible until the IST calendar date changes.
@@ -4703,8 +4728,8 @@ function renderSRLevels(levels, spot, srCtx) {
 // ── TRADE LIFECYCLE / EXECUTION RULES ────────────────────────────────
 const SIGNAL_VALIDITY_MIN = 15;   // an untaken signal is scrapped after 15 min
 const FIRST_ENTRY_MINS    = 570;  // 09:30 — first 15 min is noise
-const LAST_ENTRY_MINS     = 900;  // 15:00 — exits only after this
-const HARD_EXIT_MINS      = 915;  // 15:15 — force-close intraday positions
+const LAST_ENTRY_MINS = MKT_TIMING.lastEntryMin; /* r2:lastentry */  // 15:00 — exits only after this
+const HARD_EXIT_MINS = MKT_TIMING.niftyCloseMin - MKT_TIMING.exitBufferMin; /* r2:hardexit */  // 15:15 — force-close intraday positions
 const MAX_HOLD_MIN        = 120;  // time stop
 
 // Hard / soft no-trade windows. Hard blocks produce SKIP; soft windows are watch-only / paper-only.
@@ -5351,7 +5376,7 @@ function renderSignalTargets(sig, data) {
 }
 
 // Core signal logic — v2 with corrected factors
-function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, pcrIsReal = false, adRatio, breadthPct, gapPct, ivRank, srScorePenalty, volScore, volLabel, trend, trigger, dayType, sr, noTrade }) {
+function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, pcrIsReal = false, adRatio, breadthPct, gapPct, ivRank, srScorePenalty, volScore, volLabel, trend, trigger, dayType, sr, noTrade, dayHigh, dayLow }) { /* r2:sigparams */
   const dayChgPct = ((spot - prevClose) / prevClose * 100);
   const atm = getATM(spot);
 
@@ -5588,6 +5613,24 @@ function computeSignal({ spot, prevClose, vix, vixPercentile, pcr, pcrIsReal = f
     }
   }
 
+  /* r2:gates */
+  if (type && Number.isFinite(dte) && dte < ENTRY_RULES.minDte) {
+    const dteMsg = `DTE ${dte} < ${ENTRY_RULES.minDte}: fresh entries blocked (theta/gamma risk on short-dated options); paper-watch only`;
+    actionable = false;
+    waitReason = waitReason ? `${waitReason}; ${dteMsg}` : `WAIT — ${dteMsg}`;
+    warnings.push(`⛔ ${dteMsg}`); flags.push(`⛔ ${dteMsg}`); cardClass = "wait";
+  }
+  if (type && spot > 0) {
+    const dH = Number(dayHigh), dL = Number(dayLow);
+    const nearLow  = type === "PE" && dL > 0 && (spot - dL) / spot * 100 <= ENTRY_RULES.lateEntryPct;
+    const nearHigh = type === "CE" && dH > 0 && (dH - spot) / spot * 100 <= ENTRY_RULES.lateEntryPct;
+    if (nearLow || nearHigh) {
+      const lateMsg = `late entry: ${type} within ${ENTRY_RULES.lateEntryPct}% of today's ${nearLow ? "low " + dL : "high " + dH}; the move has already happened`;
+      actionable = false;
+      waitReason = waitReason ? `${waitReason}; ${lateMsg}` : `WAIT — ${lateMsg}`;
+      warnings.push(`⛔ ${lateMsg}`); flags.push(`⛔ ${lateMsg}`); cardClass = "wait";
+    }
+  }
   // Strong 5m VWAP reclaim against the current bias invalidates the setup.
   // This is deliberately an invalidation, not an automatic flip: a reversal
   // entry needs its own confirmed trigger and target.
@@ -6824,7 +6867,7 @@ function updateTlogStats() {
   set("tlog-pf",      pf);
   set("tlog-best",    bestPnl !== null ? "+" + bestPnl + "%" : "—");
   set("tlog-skipped", skipped.length);
-  set("tlog-missed",  missed.length);
+  renderShadowStats(); /* r2:shadow-call */ set("tlog-missed",  missed.length);
 
   const wrEl = document.getElementById("tlog-winrate");
   if (wrEl) wrEl.style.color = winRate >= 55 ? "#22c55e" : winRate >= 45 ? "#f59e0b" : "#ef4444";
@@ -6995,7 +7038,8 @@ async function tlogAddEntry(sig, inputs, prob) {
     pcr:        inputs.pcrIsReal ? inputs.pcr : null,
     pcrIsReal:  !!inputs.pcrIsReal,
     spot:       inputs.spot,
-    notes:      waitReason ? `⏳ ${waitReason}` : "",
+    notes:      [waitReason ? `⏳ ${waitReason}` : "", Number(inputs.vix) >= 18 ? `High VIX ${Number(inputs.vix).toFixed(1)} at signal` : ""].filter(Boolean).join(" · "), /* r2:tlog-note */
+    buildVersion: BUILD_VERSION, recordType: "ENTRY", expiryKey: sig.expiry?.targetDate ? dateKey(sig.expiry.targetDate) : null,
   };
 
   tlogEntries.push(entry);
@@ -7133,7 +7177,7 @@ async function validateLiveEntryStrategy(entry) {
     const dayType = classifyDayType(ictx, expiry);
     const inputs = {
       spot, prevClose, dayChg, dayChgPct, vix, vixPercentile, pcr, pcrIsReal,
-      adRatio: advanceDeclineState.adRatio, breadthPct, gapPct, ivRank: null,
+      adRatio: advanceDeclineState.adRatio, breadthPct, gapPct, dayHigh: Number(nRow?.high), dayLow: Number(nRow?.low), /* r2:in-live */ ivRank: null,
       srScorePenalty: sr.srScorePenalty, volScore: volData.volScore, volLabel: volData.volLabel,
       trend, trigger, dayType, sr, srLevels, event, noTrade,
     };
@@ -8056,7 +8100,7 @@ function signalSchedulerTick() {
   }
   if (!isContinuousSignalWindow()) {
     const phase = getMarketPhase();
-    setSignalSchedulerStatus(phase === "observation"
+    monitorAfterWindow(); /* r2:mon-after */ setSignalSchedulerStatus(phase === "observation"
       ? "observing · continuous scans start at 10:30 IST"
       : phase === "caution" ? "monitoring only · no fresh entries after 14:45 IST"
       : `armed · ${getNextSignalTime()}`);
@@ -8252,8 +8296,9 @@ async function runSignalEngine(force = false, logEvent = false, evaluationKey = 
       }
     }
 
-    const inputs = { spot, prevClose, dayChg, dayChgPct, vix, vixPercentile, pcr, pcrIsReal, adRatio, breadthPct, gapPct, ivRank: null, srScorePenalty: srCtx.srScorePenalty, volScore: volData.volScore, volLabel: volData.volLabel, trend, trigger, dayType, sr: srCtx, srLevels, event: eventRisk };
+    const inputs = { spot, prevClose, dayChg, dayChgPct, vix, vixPercentile, pcr, pcrIsReal, adRatio, breadthPct, gapPct, dayHigh: Number(nRow?.high), dayLow: Number(nRow?.low), /* r2:in-run */ ivRank: null, srScorePenalty: srCtx.srScorePenalty, volScore: volData.volScore, volLabel: volData.volLabel, trend, trigger, dayType, sr: srCtx, srLevels, event: eventRisk };
     const sig = computeSignal(inputs);
+    await updateSetupMonitors(sig, inputs).catch(() => {}); /* r2:mon-call */
     if (!sig.type) {
       // Update the card so it does not stay stuck on "MORE DATA NEEDED" / "WAITING".
       renderSignal(sig, inputs, false);
@@ -8261,6 +8306,22 @@ async function runSignalEngine(force = false, logEvent = false, evaluationKey = 
       return;
     }
 
+    /* r2:block-call */
+    const _ps = currentSignal;
+    const _samePrevValid = !!_ps?.type && _ps.type === sig.type && _ps.direction === sig.direction &&
+      Number(_ps.primaryStrike) === Number(sig.primaryStrike) && Number(_ps.expiresAt) > Date.now();
+    if (!_samePrevValid) {
+      const _blk = setupBlockFor(sig);
+      if (_blk.block) {
+        setSignalSchedulerStatus(`${_blk.why} · existing setups keep being monitored`, "var(--muted2)");
+        return;
+      }
+    } else {
+      const _rec0 = setupStoreRead().recs[sig.type];
+      if (_rec0 && _rec0.terminal && _rec0.status !== "TARGET HIT") {
+        sig.actionable = false; sig.waitReason = `Setup ${_rec0.status}: ${_rec0.reason}`; sig.cardClass = "wait";
+      }
+    }
     const previousSignal = currentSignal;
     const sameSetup = !!previousSignal?.type && previousSignal.type === sig.type &&
       previousSignal.direction === sig.direction && Number(previousSignal.primaryStrike) === Number(sig.primaryStrike);
@@ -8283,6 +8344,7 @@ async function runSignalEngine(force = false, logEvent = false, evaluationKey = 
     const previousTlogId = previousStillValid ? currentSignalTlogId : null;
     const previousAddPromise = previousStillValid ? currentSignalAddPromise : null;
     renderSignal(sig, inputs, publishNewSignal);
+    if (publishNewSignal) registerSetupPublish(sig, inputs); /* r2:register */
     if (previousStillValid) {
       currentSignalTlogId = previousTlogId;
       if (previousAddPromise) {
@@ -8444,13 +8506,13 @@ function startIntervals() {
 }
 
 function setTickerInterval(ms) {
-  tickerIntervalMs = ms;
+  tickerIntervalMs = ms < 1000 ? ms * 1000 : ms; /* r2:ticker-a */
   [60, 180, 600].forEach(s => {
     const btn = document.getElementById("tbtn-" + s * (s === 60 ? 1 : 1));
     if (btn) btn.classList.remove("active");
   });
   // map ms back to seconds for button id
-  const secs = ms / 1000;
+  const secs = tickerIntervalMs / 1000; /* r2:ticker-b */
   const btn = document.getElementById("tbtn-" + secs);
   if (btn) btn.classList.add("active");
   if (trafficState.running) startIntervals(); // restart with new ticker interval
@@ -9100,6 +9162,254 @@ function setupDailyReset() {
   check();
   setInterval(check, 15000);
 }
+/* r2:block */ /* setup cooldown / active / opposite blocking, trade management, history */
+const BUILD_VERSION = "2026-12-07-r2";
+const SETUP_MONITOR_KEY = "marketDashboard.setupMonitor.v2";
+const SETUP_HISTORY_KEY = "marketDashboard.setupHistory.v1";
+
+function setupStoreRead() {
+  try {
+    const st = JSON.parse(localStorage.getItem(SETUP_MONITOR_KEY) || "null");
+    if (st && st.date === todayIST() && st.recs) return st;
+  } catch {}
+  return { date: todayIST(), recs: {} };
+}
+function setupStoreWrite(st) { try { localStorage.setItem(SETUP_MONITOR_KEY, JSON.stringify(st)); } catch {} }
+function setupHistoryRead() {
+  try { const a = JSON.parse(localStorage.getItem(SETUP_HISTORY_KEY) || "[]"); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+function setupHistoryUpsert(rec) {
+  try {
+    const a = setupHistoryRead(), i = a.findIndex(x => x.id === rec.id);
+    const copy = JSON.parse(JSON.stringify(rec)); copy.date = todayIST();
+    if (i >= 0) a[i] = copy; else a.push(copy);
+    localStorage.setItem(SETUP_HISTORY_KEY, JSON.stringify(a.slice(-500)));
+  } catch {}
+}
+function exportSetupHistory() {
+  const blob = new Blob([JSON.stringify(setupHistoryRead(), null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob), a = document.createElement("a");
+  a.href = url; a.download = `setup_history_${todayIST()}.json`; a.click(); URL.revokeObjectURL(url);
+}
+function setupClock() {
+  return new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+// NIFTY spot may be used only while it is live (cash session, fresh NSE timestamp).
+function spotFeedUsable() {
+  if (_istMinsNow() > MKT_TIMING.cashCloseMin) return false;
+  const ts = parseNseTimestamp(_allIndicesTimestamp);
+  const age = ts ? Date.now() - ts.getTime() : Infinity;
+  return !!ts && nseQuoteIsToday(_allIndicesTimestamp) && age >= -30000 && age <= 180000;
+}
+function setupRelevant(rec) {   // does this record count as an entry setup (not a watch-only observation)?
+  if (!rec) return false;
+  const e = tlogEntries.find(x => x.id === rec.tlogId);
+  return e ? (e.status !== "WATCH" && e.status !== "SKIP") : !!rec.cand;
+}
+function setupBlockFor(sig) {
+  const st = setupStoreRead(), type = sig.type, opp = type === "CE" ? "PE" : "CE";
+  const cand = sig.actionable !== false;
+  const same = st.recs[type], other = st.recs[opp];
+  if (same) {
+    const age = Date.now() - same.at, active = !same.terminal;
+    const t0 = new Date(same.at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+    if (setupRelevant(same) && (age < ENTRY_RULES.cooldownMs || active)) {
+      return { block: true, why: `${type} setup from ${t0} is ${active ? "still active (" + same.status + ")" : "in its 45-min cooldown"}; no new ${type} entry` };
+    }
+    if (!setupRelevant(same) && !cand && age < ENTRY_RULES.cooldownMs) return { block: true, why: `${type} watch note already logged at ${t0}` };
+  }
+  if (cand && other && !other.terminal && setupRelevant(other)) {
+    return { block: true, why: `opposite ${opp} setup still active (${other.status}); a ${type} entry needs that setup invalidated or closed first` };
+  }
+  return { block: false };
+}
+function logSetupEvent(rec, status, reason, prem, spot) {
+  const t = setupClock();
+  rec.history = (rec.history || []).concat([{ at: Date.now(), status, reason, prem: prem ?? null, spot: spot ?? null }]).slice(-60);
+  const e = tlogEntries.find(x => x.id === rec.tlogId);
+  if (e) { e.notes = (e.notes ? e.notes + " · " : "") + `${t} ${status}: ${reason}`.slice(0, 120); tlogLocalWrite(tlogEntries); }
+  setupHistoryUpsert(rec);
+}
+function finishSetup(rec, status, reason, price, spot) {
+  rec.status = status; rec.terminal = true; rec.reason = reason; rec.exitAt = Date.now();
+  rec.exitPrem = Number(price) > 0 ? +Number(price).toFixed(2) : null;
+  const base = Number(rec.plannedEntry);
+  if (rec.exitPrem > 0 && base > 0) rec.shadowPnlPct = +(((rec.exitPrem - base) / base) * 100).toFixed(1);
+  const e = tlogEntries.find(x => x.id === rec.tlogId);
+  if (e && rec.shadowPnlPct != null) { e.shadowEntry = base; e.shadowExit = rec.exitPrem; e.shadowPnlPct = rec.shadowPnlPct; e.shadowReason = `${status}: ${reason}`.slice(0, 120); }
+  logSetupEvent(rec, status, `${reason}${rec.shadowPnlPct != null ? ` (shadow ${rec.shadowPnlPct > 0 ? "+" : ""}${rec.shadowPnlPct}%)` : ""}`, rec.exitPrem, spot);
+  if (e) { renderTlog(); tlogSaveAll().catch(() => {}); }
+}
+function registerSetupPublish(sig, inputs) {
+  const st = setupStoreRead();
+  const old = st.recs[sig.type];
+  if (old && !old.terminal) finishSetup(old, "EXIT", "replaced by a newer setup", old.lastPrem, inputs.spot);
+  const dL = Number(inputs.dayLow), dH = Number(inputs.dayHigh), sp = Number(inputs.spot);
+  const rec = { id: Date.now(), type: sig.type, strike: sig.primaryStrike, at: Date.now(),
+    expiryKey: sig.expiry?.targetDate ? dateKey(sig.expiry.targetDate) : null,
+    entrySpot: sp, dayLow: dL > 0 ? dL : null, dayHigh: dH > 0 ? dH : null,
+    distFromLowPct: dL > 0 ? +((sp - dL) / sp * 100).toFixed(2) : null, distFromHighPct: dH > 0 ? +((dH - sp) / sp * 100).toFixed(2) : null,
+    vix: inputs.vix ?? null, signalScore: sig.score ?? null, grade: sig.prob?.score ?? null,
+    cand: sig.baseActionable !== false && Number(sig.prob?.score) >= ENTRY_RULES.minGrade,
+    plannedEntry: null, sl: null, t1: null, t2: null, t3: null,
+    status: "HOLD", terminal: false, reason: "setup published", invStreak: 0, warn: "",
+    lastPrem: null, mfe: null, mae: null, iv0: null, iv: null, spreadPct0: null, tlogId: null, history: [] };
+  logSetupEvent(rec, "HOLD", `${sig.type} ${sig.primaryStrike} setup published`, null, sp);
+  st.recs[sig.type] = rec; setupStoreWrite(st);
+  const p = currentSignalAddPromise;
+  if (p) p.then(e => {
+    if (!e) return;
+    e.setupId = rec.id;
+    const s2 = setupStoreRead(), r2 = s2.recs[sig.type];
+    if (r2 && r2.id === rec.id) {
+      r2.tlogId = e.id; r2.plannedEntry = Number(e.plannedEntry) || Number(e.entryPrice) || null;
+      r2.sl = Number(e.plannedSl) || null; r2.t1 = Number(e.plannedT1) || null; r2.t2 = Number(e.plannedT2) || null; r2.t3 = Number(e.plannedT3) || null;
+      setupStoreWrite(s2); setupHistoryUpsert(r2);
+    }
+  }).catch(() => {});
+  renderSetupMonitor();
+}
+async function evaluateSetup(rec, sig, inputs) {
+  const mins = _istMinsNow(), today = todayIST();
+  const closeMin = contractCloseMin(rec.expiryKey, today);
+  const heldMin = (Date.now() - rec.at) / 60000;
+  if (mins >= closeMin) { finishSetup(rec, "EXIT", `contract trading closed at ${String(Math.floor(closeMin / 60)).padStart(2, "0")}:${String(closeMin % 60).padStart(2, "0")}`, rec.lastPrem, inputs.spot); return; }
+
+  let prem = null, leg = null;
+  try {
+    const ep = await fetchRealOptionPrice(rec.strike, rec.type, { spot: inputs.spot, maxAgeMs: 5000 });
+    if (validateNseOptionQuote(ep, rec.strike, rec.type, 120000).ok) { prem = ep.midPrice; leg = ep; }
+  } catch {}
+  if (prem != null) {
+    rec.lastPrem = prem; rec.mfe = Math.max(rec.mfe ?? prem, prem); rec.mae = Math.min(rec.mae ?? prem, prem);
+    if (leg.iv > 0) { if (rec.iv0 == null) rec.iv0 = leg.iv; rec.iv = leg.iv; }
+    if (rec.spreadPct0 == null && leg.bid > 0 && leg.ask > 0) rec.spreadPct0 = +(((leg.ask - leg.bid) / prem) * 100).toFixed(2);
+  }
+  if (!(rec.plannedEntry > 0)) {   // original entry is only ever filled in once, never overwritten
+    const e = tlogEntries.find(x => x.id === rec.tlogId);
+    if (e) { rec.plannedEntry = Number(e.plannedEntry) || Number(e.entryPrice) || null; rec.sl = Number(e.plannedSl) || rec.sl; rec.t1 = Number(e.plannedT1) || rec.t1; rec.t2 = Number(e.plannedT2) || rec.t2; rec.t3 = Number(e.plannedT3) || rec.t3; }
+    if (!(rec.plannedEntry > 0) && prem != null) rec.plannedEntry = prem;
+  }
+  const spotFresh = inputs.spotFresh !== undefined ? inputs.spotFresh : spotFeedUsable();
+  const dir = rec.type === "PE" ? -1 : 1;
+  const movePct = spotFresh && rec.entrySpot > 0 ? (inputs.spot - rec.entrySpot) / rec.entrySpot * 100 * dir : null; // + = in favour
+  const pnl = (prem != null && rec.plannedEntry > 0) ? (prem - rec.plannedEntry) / rec.plannedEntry * 100 : null;
+  const sl = rec.sl > 0 ? rec.sl : (rec.plannedEntry > 0 ? rec.plannedEntry * 0.70 : null);
+  rec.lastCheckAt = Date.now(); rec.pnl = pnl == null ? null : +pnl.toFixed(1); rec.movePct = movePct == null ? null : +movePct.toFixed(2);
+  rec.mfePct = rec.mfe != null && rec.plannedEntry > 0 ? +((rec.mfe - rec.plannedEntry) / rec.plannedEntry * 100).toFixed(1) : null;
+  rec.maePct = rec.mae != null && rec.plannedEntry > 0 ? +((rec.mae - rec.plannedEntry) / rec.plannedEntry * 100).toFixed(1) : null;
+  const px = prem != null ? prem : rec.lastPrem;
+
+  // ── terminal outcomes, in priority order ──
+  if (prem != null && sl && prem <= sl) return finishSetup(rec, "STOP LOSS HIT", `premium ₹${prem} at/below stop ₹${Number(sl).toFixed(2)}`, prem, inputs.spot);
+  if (prem != null && rec.t3 > 0 && prem >= rec.t3) return finishSetup(rec, "TARGET HIT", `T3 ₹${rec.t3} reached`, prem, inputs.spot);
+  if (prem != null && (rec.t1Hit || rec.t2Hit) && rec.plannedEntry > 0 && prem <= rec.plannedEntry)
+    return finishSetup(rec, "EXIT", "stop moved to cost after a target was hit", prem, inputs.spot);
+  if (mins >= closeMin - MKT_TIMING.exitBufferMin) return finishSetup(rec, "EXIT", `time exit ${MKT_TIMING.exitBufferMin} min before contract close`, px, inputs.spot);
+  if (heldMin >= MAX_HOLD_MIN) return finishSetup(rec, "EXIT", "120-minute time stop", px, inputs.spot);
+
+  // ── invalidation ──
+  const trig = inputs.trigger;
+  if (spotFresh && trig?.available && trig.prevClose != null && trig.vwap5 > 0) {
+    const bull = trig.lastClose > trig.vwap5 && trig.lastClose > trig.prevClose && trig.volZ >= 1;
+    const bear = trig.lastClose < trig.vwap5 && trig.lastClose < trig.prevClose && trig.volZ >= 1;
+    if ((rec.type === "PE" && bull) || (rec.type === "CE" && bear)) return finishSetup(rec, "INVALIDATE", "5m VWAP reversal with volume", px, inputs.spot);
+  }
+  const inv = [];
+  if (spotFresh && sig && sig.type && sig.type !== rec.type) inv.push(`opposite ${sig.type} bias`);
+  const tr = inputs.trend;
+  if (spotFresh && tr?.available && ((rec.type === "PE" && !tr.peOK) || (rec.type === "CE" && !tr.ceOK))) inv.push(`trend filter no longer supports ${rec.type}`);
+  if (movePct != null && movePct <= -ENTRY_RULES.invalidateMovePct) inv.push(`index ${Math.abs(movePct).toFixed(2)}% against the entry level`);
+  rec.invStreak = inv.length ? (rec.invStreak || 0) + 1 : 0;
+  if (rec.invStreak >= 2) return finishSetup(rec, "INVALIDATE", inv.join("; "), px, inputs.spot);
+
+  // ── no-progress exit (time decay on a long option) ──
+  if (heldMin >= ENTRY_RULES.noProgressMin && pnl != null && pnl <= ENTRY_RULES.noProgressPnl && (movePct == null || movePct < 0.10))
+    return finishSetup(rec, "EXIT", `no progress after ${Math.round(heldMin)} min: premium ${pnl.toFixed(0)}% and index not moving in favour`, px, inputs.spot);
+
+  // ── non-terminal updates ──
+  rec.warn = (pnl != null && pnl <= -15 && (movePct == null || movePct < 0.10)) ? `premium ${pnl.toFixed(0)}% with index flat/against (theta)` : (inv.length ? inv.join("; ") + " (1st scan)" : "");
+  if (prem != null && rec.t1 > 0 && !rec.t1Hit && prem >= rec.t1) {
+    rec.t1Hit = true; rec.status = "TARGET HIT"; rec.reason = `T1 ₹${rec.t1} reached: book partial, stop to cost`; logSetupEvent(rec, "TARGET HIT", rec.reason, prem, inputs.spot);
+  }
+  if (prem != null && rec.t2 > 0 && !rec.t2Hit && prem >= rec.t2) {
+    rec.t2Hit = true; rec.status = "TARGET HIT"; rec.reason = `T2 ₹${rec.t2} reached`; logSetupEvent(rec, "TARGET HIT", rec.reason, prem, inputs.spot);
+  }
+  if (rec.status === "HOLD") rec.reason = "original setup remains valid";
+}
+let _monBusy = false;
+async function updateSetupMonitors(sig, inputs) {
+  if (_monBusy) return;
+  _monBusy = true;
+  try {
+    const st = setupStoreRead(), worked = [];
+    for (const type of Object.keys(st.recs)) {
+      const rec = st.recs[type];
+      if (!rec || rec.terminal) continue;
+      await evaluateSetup(rec, sig, inputs);
+      worked.push(rec);
+    }
+    const fresh = setupStoreRead();
+    worked.forEach(r => { const cur = fresh.recs[r.type]; if (cur && cur.id === r.id) fresh.recs[r.type] = r; });
+    setupStoreWrite(fresh); worked.forEach(setupHistoryUpsert);
+    renderSetupMonitor(fresh);
+  } catch (e) { console.warn("setup monitor:", e.message); }
+  finally { _monBusy = false; }
+}
+let _monAfterAt = 0;
+async function monitorAfterWindow() {
+  if (Date.now() - _monAfterAt < 60000) return;
+  if (!Object.values(setupStoreRead().recs).some(r => r && !r.terminal)) return;
+  _monAfterAt = Date.now();
+  try {
+    let spot = 0, fresh = false;
+    try { const rows = await getAllIndices(30000); spot = Number(findIndex(rows, "NIFTY 50")?.last); fresh = spotFeedUsable(); } catch {}
+    const trigger = fresh ? await getTriggerContext().catch(() => null) : null;
+    await updateSetupMonitors(null, { spot, trigger, spotFresh: fresh });
+  } catch {}
+}
+function renderSetupMonitor(st) {
+  const el = document.getElementById("setupMonitor");
+  if (!el) return;
+  const recs = Object.values((st || setupStoreRead()).recs || {}).sort((a, b) => b.at - a.at);
+  if (!recs.length) { el.style.display = "none"; el.innerHTML = ""; return; }
+  const col = { "HOLD": "#22c55e", "TARGET HIT": "#3b82f6", "EXIT": "#f59e0b", "INVALIDATE": "#f97316", "STOP LOSS HIT": "#ef4444" };
+  el.style.display = "block";
+  el.innerHTML = recs.map(r => {
+    const c = col[r.status] || "#94a3b8";
+    const since = new Date(r.at).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false });
+    const left = Math.max(0, Math.ceil((ENTRY_RULES.cooldownMs - (Date.now() - r.at)) / 60000));
+    const pnl = r.terminal && r.shadowPnlPct != null ? `final ${r.shadowPnlPct > 0 ? "+" : ""}${r.shadowPnlPct}%`
+      : r.pnl != null ? `premium ${r.pnl > 0 ? "+" : ""}${r.pnl}%` : "premium n/a";
+    const mm = r.mfePct != null ? ` · MFE ${r.mfePct}% / MAE ${r.maePct}%` : "";
+    const kind = setupRelevant(r) ? "ENTRY SETUP" : "WATCH ONLY";
+    return `<div style="padding:7px 10px;margin-bottom:6px;border-radius:7px;border:1px solid ${c}55;background:${c}12;font-size:0.7rem;line-height:1.5">
+      <strong style="color:${c}">${escHtml(r.status)}</strong> · ${escHtml(r.type)} ${escHtml(r.strike)} · ${kind} · since ${since} · entry ₹${r.plannedEntry ?? "—"} (fixed) · ${escHtml(pnl)}${mm}
+      <div style="color:var(--muted2)">${escHtml(r.reason || "")}${r.warn ? " ⚠ " + escHtml(r.warn) : ""}${left > 0 && setupRelevant(r) ? ` · no new ${escHtml(r.type)} entry for ${left} min` : ""}</div>
+      <div style="color:var(--muted);font-size:0.62rem">Update to an existing paper trade, not a new entry. Advisory tracking only; marks are NSE mid prices, no slippage.</div></div>`;
+  }).join("");
+}
+function renderShadowStats() {
+  const el = document.getElementById("tlogShadow");
+  if (!el) return;
+  const rows = setupHistoryRead().filter(r => r.terminal && r.shadowPnlPct != null);
+  const btn = ` <button onclick="exportSetupHistory()" style="background:var(--surface);border:1px solid var(--border2);color:var(--muted2);border-radius:5px;font-size:0.62rem;padding:1px 7px;cursor:pointer">⬇ setup history (JSON)</button>`;
+  if (!rows.length) { el.innerHTML = "Shadow tracking (every published setup incl. watch-only; NSE mid marks, no slippage): no completed setups yet." + btn; return; }
+  const stat = arr => {
+    if (!arr.length) return "—";
+    const w = arr.filter(e => Number(e.shadowPnlPct) > 0).length, avg = arr.reduce((s, e) => s + Number(e.shadowPnlPct), 0) / arr.length;
+    return `${Math.round(w / arr.length * 100)}% win · ${avg > 0 ? "+" : ""}${avg.toFixed(1)}% avg · n=${arr.length}`;
+  };
+  const by = {}; rows.forEach(r => { by[r.status] = (by[r.status] || 0) + 1; });
+  el.innerHTML = `<span class="gs"><strong>Shadow all</strong> ${stat(rows)}</span>` +
+    `<span class="gs"><strong>Entry setups</strong> ${stat(rows.filter(r => r.cand))}</span><span class="gs"><strong>Watch only</strong> ${stat(rows.filter(r => !r.cand))}</span>` +
+    `<span class="gs"><strong>VIX ≥18</strong> ${stat(rows.filter(r => Number(r.vix) >= 18))}</span><span class="gs"><strong>VIX &lt;18</strong> ${stat(rows.filter(r => !(Number(r.vix) >= 18)))}</span>` +
+    `<span class="gs">${Object.entries(by).map(([k, v]) => `${escHtml(k)} ${v}`).join(" · ")}</span>` + btn;
+}
+setTimeout(() => { renderSetupMonitor(); renderShadowStats(); }, 800);
+setInterval(() => renderSetupMonitor(), 30000);
+
+
 /* ─── BOOT ─── */
 updateClock();
 updateRefreshIndicator();

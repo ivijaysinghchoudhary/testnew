@@ -7,6 +7,28 @@
    FII / DII TABS
 ----------------------------- */
 
+function renderFIIDIIContainer() {
+    const container =
+        document.getElementById(
+            "fii-dii-sector-container"
+        );
+
+    container.innerHTML = `
+      ...all FII/DII HTML...
+      ...all heatmap HTML...
+    `;
+}
+
+function initFIIDIISectorModule() {
+
+    renderFIIDIIContainer();
+
+    loadFIIDII();
+    loadSectorHeatmap();
+
+}
+
+
 function switchFIITab(tab, btn) {
   document.querySelectorAll(".tab-btn").forEach(b =>
     b.classList.remove("active")

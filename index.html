@@ -2016,7 +2016,12 @@ function getTargetExpiry() {
   const currentGone = dateKey(current) <= dateKey(today);
 
   // Move to the NEXT scheduled Tuesday (+7d), then holiday-adjust backwards
-  const target = currentGone ? prevTradingDay(addDays(scheduled, 7)) : current;
+  let target = currentGone ? prevTradingDay(addDays(scheduled, 7)) : current; /* r3:roll */
+  let rolled = false;
+  if (tradingDaysBetween(today, target) < ENTRY_RULES.minDte) {
+    target = prevTradingDay(addDays(nextTuesdayOnOrAfter(target), 7));
+    rolled = true;
+  }
   const monthlyAdjusted = prevTradingDay(lastTuesdayOfMonth(target));
   const isMonthly = dateKey(monthlyAdjusted) === dateKey(target);
 
@@ -2026,7 +2031,7 @@ function getTargetExpiry() {
     daysToExpiry: tradingDaysBetween(today, target),
     isExpiryDay: todayIsExp,
     isMonthly,
-    currentExpiryStr: displayDateStr(current),
+    currentExpiryStr: displayDateStr(current), rolled, /* r3:rolled */
     targetDate: target,
     calendarComplete: dateKey(target) <= NSE_HOLIDAY_CALENDAR_THROUGH,
     calendarThrough: NSE_HOLIDAY_CALENDAR_THROUGH
@@ -8375,6 +8380,7 @@ function initSignalEngine() {
   document.getElementById("sigExpiryLabel").textContent = expiry.calendarComplete
     ? label
     : `${label} · ⚠ NSE ${expiry.targetDate.getFullYear()} holiday calendar not verified`;
+  if (expiry.rolled) { const _l = document.getElementById("sigExpiryLabel"); if (_l) _l.textContent += " · next-week contract (nearest expiry is under " + ENTRY_RULES.minDte + " trading days away)"; } /* r3:label */
   if (!expiry.calendarComplete) renderSignalCalendarHold(expiry);
   document.getElementById("sigNextTime").textContent = getNextSignalTime();
   updateSignalCaptureStatus();

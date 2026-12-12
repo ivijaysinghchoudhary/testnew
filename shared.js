@@ -4,12 +4,15 @@ const NSE_WORKER_URL = "https://nse-proxy.ivijaysinghchoudhary.workers.dev";
 const NSE_BASE = "https://www.nseindia.com";
 const JINA_BASE = "https://r.jina.ai/";
 const NSE_FO_CLOSE_1540_UNTIL = "2026-12-04";
-const NSE_HOLIDAY_CALENDAR_THROUGH = "2026-12-31";
+// Updated through 2027-12-31 (2027 major national/exchange holidays; verify against official NSE 2027 circular when published)
+const NSE_HOLIDAY_CALENDAR_THROUGH = "2027-12-31";
 const NSE_HOLIDAYS = new Set([
   "2026-01-15","2026-01-26","2026-03-03","2026-03-26","2026-03-31",
   "2026-04-03","2026-04-14","2026-05-01","2026-05-28","2026-06-26",
   "2026-09-14","2026-10-02","2026-10-20","2026-11-10","2026-11-24",
-  "2026-12-25"
+  "2026-12-25",
+  "2027-01-26","2027-03-22","2027-03-26","2027-04-14","2027-05-01",
+  "2027-08-15","2027-10-02","2027-10-29","2027-11-17","2027-12-25"
 ]);
 
 function escHtml(s) {
@@ -187,13 +190,43 @@ function renderNav(activeFile) {
     { href: "global-52week.html", label: "🌍 Global & Crypto" },
     { href: "week52.html", label: "📊 52W High/Low" },
     { href: "msci-rebalance.html", label: "⚖️ MSCI Rebalance" },
-    { href: "fii-dii.html", label: "🏦 FII / DII Activity" }
+    { href: "fii-dii.html", label: "🏦 FII / DII Activity" },
+    { href: "market-news.html", label: "📰 Market News" }
   ];
   const nav = document.getElementById("dashNav");
   if (!nav) return;
   nav.innerHTML = links.map(l =>
     `<a href="${l.href}" class="${l.href === activeFile ? "active" : ""}">${l.label}</a>`
-  ).join("");
+  ).join("") + `<div class="nav-right"><span id="navUpdated">Updated: —</span><button type="button" class="nav-refresh-btn" onclick="location.reload()">↻ Refresh</button></div>`;
+}
+
+function setNavUpdated(label) {
+  const el = document.getElementById("navUpdated");
+  if (!el) return;
+  const now = label || new Date().toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }) + " IST";
+  el.textContent = "Updated: " + now;
+}
+
+function showErrorBanner(msg, retryFn) {
+  let banner = document.getElementById("globalErrorBanner");
+  if (!banner) {
+    banner = document.createElement("div");
+    banner.id = "globalErrorBanner";
+    banner.className = "error-banner";
+    const nav = document.getElementById("dashNav");
+    if (nav && nav.parentNode) nav.parentNode.insertBefore(banner, nav.nextSibling);
+    else document.body.prepend(banner);
+  }
+  banner.style.display = "flex";
+  banner.innerHTML = `<span>⚠ ${escHtml(msg || "Unable to fetch live market data.")}</span>
+    <button type="button" class="nav-refresh-btn" id="globalErrorRetry">↻ Retry</button>`;
+  const btn = document.getElementById("globalErrorRetry");
+  if (btn) btn.onclick = () => { hideErrorBanner(); if (typeof retryFn === "function") retryFn(); else location.reload(); };
+}
+
+function hideErrorBanner() {
+  const banner = document.getElementById("globalErrorBanner");
+  if (banner) banner.style.display = "none";
 }
 
 function todayIST() {

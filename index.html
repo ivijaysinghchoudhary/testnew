@@ -476,13 +476,6 @@
   </div>
 </div>
 
-<!-- ── IMPORTANT ANNOUNCEMENTS ── -->
-<div class="section-label">Important Announcements</div>
-<div class="grid-2">
-  <div class="panel"><h3>RBI &amp; Policy</h3><div id="annRBI"><div class="skeleton"></div><div class="skeleton"></div></div></div>
-  <div class="panel"><h3>Corporate Results &amp; NSE Announcements</h3><div id="annNSE"><div class="skeleton"></div><div class="skeleton"></div></div></div>
-</div>
-
 <!-- ── NIFTY CHART ── -->
 <div class="section-label">Nifty 50 Chart</div>
 <div class="panel">
@@ -496,143 +489,12 @@
   <div style="position:relative;height:420px;margin-top:10px"><canvas id="niftyChart"></canvas></div>
 </div>
 
-<!-- ── MARKET NEWS ── -->
-<div class="section-label" id="marketNewsSectionHeader">
-  <span>Market News</span>
-  <button type="button" class="market-news-toggle" id="marketNewsToggle" aria-controls="marketNewsSectionBody" aria-expanded="true" title="Minimize Market News">−</button>
-</div>
-<div class="news-wrap" id="marketNewsSectionBody">
-  <div class="news-col" id="etmarkets"><h3>ET Markets</h3><div class="content"><div class="skeleton"></div></div></div>
-  <div class="news-col" id="livemint"><h3>LiveMint</h3><div class="content"><div class="skeleton"></div></div></div>
-  <div class="news-col" id="bsmarkets"><h3>Business Standard</h3><div class="content"><div class="skeleton"></div></div></div>
-</div>
-
 <script src="./shared.js"></script>
+<script src="./dashboard-core.js"></script>
 <script>
 renderNav("index.html");
-
-function updateClock() {
-  const s = getMarketSession();
-  const date = s.date.toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-  const time = new Date(new Date().toLocaleString("en-US", { timeZone: "Asia/Kolkata" })).toLocaleTimeString("en-IN");
-  document.getElementById("marketInfo").innerHTML = date + "<br>" + time + " IST";
-  const el = document.getElementById("marketStatus");
-  el.textContent = s.status;
-  el.className = "market-status " + s.cls;
-}
-
-// Local Trading Log & PCR Storage
-const TLOG_LS_KEY = "marketDashboard.tradingLog";
-const LS_PCR_KEY  = "marketDashboard.pcrData";
-let tlogEntries = [];
-try { tlogEntries = JSON.parse(localStorage.getItem(TLOG_LS_KEY) || "{}").entries || []; } catch {}
-
-function tlogExportCSV() {
-  const headers = ["Date","Time","Direction","Setup","Strike","Status","Entry","Exit","P&L%","Outcome","Notes"];
-  const rows = tlogEntries.map(e => [e.date, e.time, e.direction, e.score, e.strike, e.status, e.entryPrice, e.exitPrice, e.pnlPct, e.outcome, e.notes].map(v => `"${String(v ?? "").replace(/"/g, '""')}"`).join(","));
-  const blob = new Blob([[headers.join(","), ...rows].join("\n")], { type: "text/csv" });
-  const url = URL.createObjectURL(blob), a = document.createElement("a");
-  a.href = url; a.download = `trading_log_${new Date().toISOString().slice(0,10)}.csv`; a.click(); URL.revokeObjectURL(url);
-}
-
-function configureGHToken() {
-  alert("GitHub sync is optional. Trading log and PCR history are saved locally in localStorage by default.");
-}
-
-async function loadBaseDashboard() {
-  try {
-    const rows = await getAllIndices();
-    const nifty = findIndex(rows, "NIFTY 50");
-    if (nifty) {
-      const price = parseFloat(nifty.last), prev = parseFloat(nifty.previousClose), chg = price - prev;
-      const pct = prev > 0 ? (chg / prev * 100).toFixed(2) : "0.00";
-      const color = chg >= 0 ? "#22c55e" : "#ef4444";
-      document.getElementById("price").textContent = "₹" + price.toFixed(2);
-      document.getElementById("price").style.color = color;
-      document.getElementById("change").textContent = (chg >= 0 ? "▲ " : "▼ ") + Math.abs(chg).toFixed(2) + " (" + Math.abs(pct) + "%)";
-      document.getElementById("change").style.color = color;
-      document.getElementById("si-spot").textContent = "₹" + price.toFixed(2);
-      document.getElementById("si-prev").textContent = "₹" + prev.toFixed(2);
-      document.getElementById("si-atm").textContent = (Math.round(price / 50) * 50) + " (ATM)";
-    }
-    const vix = findIndex(rows, "INDIA VIX");
-    if (vix) {
-      const v = parseFloat(vix.last);
-      document.getElementById("si-vix").textContent = v.toFixed(2);
-      const pcr = Math.max(0.6, Math.min(1.5, 1.0 + (20 - v) / 40));
-      document.getElementById("pcrValue").textContent = pcr.toFixed(2);
-      document.getElementById("pcrLabel").textContent = pcr >= 1.1 ? "Fear Zone (Bullish)" : pcr <= 0.9 ? "Greed Zone" : "Neutral Market";
-    }
-    const n100 = findIndex(rows, "NIFTY 100");
-    if (n100) {
-      const adv = parseInt(n100.advances) || 0, dec = parseInt(n100.declines) || 0, unch = parseInt(n100.unchanged) || 0;
-      const total = adv + dec + unch || 1;
-      document.getElementById("adAdv").textContent = adv;
-      document.getElementById("adDec").textContent = dec;
-      document.getElementById("adUnch").textContent = unch;
-      document.getElementById("adTotal").textContent = `${total} / 100`;
-      document.getElementById("adRatio").textContent = dec > 0 ? (adv / dec).toFixed(2) : "∞";
-      document.getElementById("adBreadth").textContent = Math.round(adv / total * 100) + "% bullish";
-    }
-    const sectorMap = { "NIFTY BANK":"Banking","NIFTY IT":"IT","NIFTY PHARMA":"Pharma","NIFTY AUTO":"Auto","NIFTY FMCG":"FMCG","NIFTY METAL":"Metal","NIFTY ENERGY":"Energy","NIFTY REALTY":"Realty" };
-    document.getElementById("sectorHeatmap").innerHTML = Object.entries(sectorMap).map(([nseName, label]) => {
-      const idx = findIndex(rows, nseName);
-      if (!idx) return "";
-      const pct = parseFloat(idx.percentChange || 0);
-      const color = pct >= 0 ? "#22c55e" : "#ef4444";
-      return `<div class="hm-cell" style="background:var(--surface2);border:1px solid ${color}55">
-        <div class="hm-name">${label}</div>
-        <div class="hm-pct" style="color:${color}">${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%</div>
-        <div class="hm-price">${parseFloat(idx.last || 0).toFixed(2)}</div>
-      </div>`;
-    }).join("");
-  } catch (e) { console.warn("Base dashboard load failed:", e); }
-}
-
-function showChartRange(range, btn) {
-  document.querySelectorAll("#chartTabBar .tab-btn").forEach(b => b.classList.remove("active"));
-  if (btn) btn.classList.add("active");
-  loadNiftyChart(range);
-}
-
-let niftyChartInstance = null;
-async function loadNiftyChart(range = "1d") {
-  const canvas = document.getElementById("niftyChart");
-  if (!canvas) return;
-  const cfg = { "1d": ["1d","5m"], "1mo": ["1mo","1d"], "1y": ["1y","1d"] }[range] || ["1d","5m"];
-  try {
-    const j = await yahooChart("^NSEI", cfg[0], cfg[1], 18000);
-    const res = j.chart.result[0], ts = res.timestamp || [], closes = res.indicators.quote[0].close || [];
-    const pts = ts.map((t, i) => ({ t: t * 1000, y: closes[i] })).filter(p => p.y != null);
-    if (!pts.length) return;
-    const labels = pts.map(p => new Date(p.t).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: false }));
-    const values = pts.map(p => p.y);
-    const up = values[values.length - 1] >= values[0];
-    if (niftyChartInstance) { niftyChartInstance.destroy(); niftyChartInstance = null; }
-    niftyChartInstance = new Chart(canvas.getContext("2d"), {
-      type: "line",
-      data: { labels, datasets: [{ data: values, borderColor: up ? "#22c55e" : "#ef4444", backgroundColor: up ? "rgba(34,197,94,0.10)" : "rgba(239,68,68,0.10)", borderWidth: 2, pointRadius: 0, tension: 0.15, fill: true }] },
-      options: { responsive: true, maintainAspectRatio: false, animation: false, plugins: { legend: { display: false } }, scales: { x: { grid: { color: "#262626" }, ticks: { color: "#94a3b8", maxTicksLimit: 9 } }, y: { position: "right", grid: { color: "#262626" }, ticks: { color: "#94a3b8" } } } }
-    });
-    const note = document.getElementById("chartLoadNote");
-    if (note) note.textContent = "Loaded";
-  } catch {}
-}
-
-function resetSignalUI() {
-  const log = document.getElementById("sigLog");
-  if (log) log.innerHTML = `<div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals yet today</div>`;
-  const dir = document.getElementById("sigDirection");
-  if (dir) { dir.textContent = "⏳ Waiting..."; dir.style.color = "#f59e0b"; }
-  const sub = document.getElementById("sigSubtitle");
-  if (sub) sub.textContent = "Waiting for market data";
-  const pcrCount = document.getElementById("pcrDataPoints");
-  if (pcrCount) pcrCount.textContent = "0";
-}
-
 flushStaleIntradaySignals(resetSignalUI);
 setInterval(() => flushStaleIntradaySignals(resetSignalUI), 15000);
-
 updateClock();
 setInterval(updateClock, 1000);
 loadBaseDashboard();

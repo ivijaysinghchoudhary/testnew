@@ -31,17 +31,18 @@
 <body>
 <nav class="dash-nav" id="dashNav"></nav>
 
-<div class="section-label" style="margin-top:4px">MSCI Rebalance Alerts (Auto 1-Week Window)</div>
+<div class="section-label" style="margin-top:4px">Index Rebalance Alerts (Auto 1-Week Window)</div>
 
 <div class="panel" id="msciInactiveNotice" style="display:none">
-  <h3>No Active MSCI Rebalance</h3>
+  <h3>No Active Rebalance This Week</h3>
   <p style="font-size:0.8rem;color:var(--muted2);line-height:1.6">
-    MSCI rebalance updates are displayed automatically for <strong>7 days</strong> when an index review is announced/effective.
-    Currently (<span id="msciTodayLabel"></span>), there is no active MSCI rebalance within its 1-week window.
+    Rebalance alerts are displayed automatically for <strong>7 days</strong> when an index review is announced/effective.
+    Currently (<span id="msciTodayLabel"></span>), there is no active rebalance within its 1-week window.
   </p>
+  <div id="upcomingRebalances" style="margin-top:12px"></div>
   <button onclick="document.getElementById('msciRebalanceEvent').style.display='block';this.style.display='none'"
     style="margin-top:10px;background:var(--surface2);border:1px solid var(--border2);color:var(--muted2);padding:5px 12px;border-radius:6px;font-size:0.72rem;cursor:pointer">
-    Show Last Archived Rebalance (Nov 2026)
+    Show Last Archived Rebalance (MSCI Nov 2026)
   </button>
 </div>
 
@@ -82,19 +83,36 @@
 <script>
 renderNav("msci-rebalance.html");
 
-// Each MSCI rebalance event is visible for 1 week (7 days) when news is out.
-// Add future MSCI review windows here (start/end in YYYY-MM-DD IST).
-const MSCI_WINDOWS = [
-  { id: "nov-2026", start: "2026-11-24", end: "2026-12-01" }
+// Each rebalance event is visible for 1 week (7 days) when news is out.
+// Includes MSCI, FTSE, Nifty 50 / Next 50, and BSE Sensex review windows.
+const REBALANCE_WINDOWS = [
+  { id: "msci-nov-2026", index: "MSCI Standard & Small Cap", label: "MSCI November 2026 Rebalance", start: "2026-11-24", end: "2026-12-01" },
+  { id: "sensex-dec-2026", index: "BSE Sensex", label: "Sensex Semi-Annual Rebalance (Dec 2026)", start: "2026-12-14", end: "2026-12-21" },
+  { id: "msci-feb-2027", index: "MSCI", label: "MSCI February 2027 Quarterly Review", start: "2027-02-22", end: "2027-03-01" },
+  { id: "ftse-mar-2027", index: "FTSE All-World / India", label: "FTSE March 2027 Semi-Annual Review", start: "2027-03-15", end: "2027-03-22" },
+  { id: "nifty-mar-2027", index: "Nifty 50 / Nifty Next 50", label: "NSE Nifty Indices Semi-Annual Rebalance", start: "2027-03-24", end: "2027-03-31" },
+  { id: "msci-may-2027", index: "MSCI", label: "MSCI May 2027 Semi-Annual Review", start: "2027-05-24", end: "2027-05-31" },
+  { id: "sensex-jun-2027", index: "BSE Sensex", label: "Sensex Semi-Annual Rebalance (Jun 2027)", start: "2027-06-14", end: "2027-06-21" },
+  { id: "msci-aug-2027", index: "MSCI", label: "MSCI August 2027 Quarterly Review", start: "2027-08-24", end: "2027-08-31" },
+  { id: "ftse-sep-2027", index: "FTSE All-World / India", label: "FTSE September 2027 Semi-Annual Review", start: "2027-09-13", end: "2027-09-20" },
+  { id: "nifty-sep-2027", index: "Nifty 50 / Nifty Next 50", label: "NSE Nifty Indices Semi-Annual Rebalance", start: "2027-09-23", end: "2027-09-30" }
 ];
 
-(function checkMsciWindow() {
+(function checkRebalanceWindows() {
   const today = dateKey(istNow().date);
-  const active = MSCI_WINDOWS.find(w => today >= w.start && today <= w.end);
+  const active = REBALANCE_WINDOWS.find(w => today >= w.start && today <= w.end);
   const card = document.getElementById("msciRebalanceEvent");
   const notice = document.getElementById("msciInactiveNotice");
   const lbl = document.getElementById("msciTodayLabel");
   if (lbl) lbl.textContent = today;
+
+  const upcomingEl = document.getElementById("upcomingRebalances");
+  if (upcomingEl) {
+    const upcoming = REBALANCE_WINDOWS.filter(w => w.end >= today).slice(0, 5);
+    upcomingEl.innerHTML = `<div style="font-size:0.72rem;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px">Upcoming Rebalance Windows</div>` +
+      (upcoming.length ? upcoming.map(w => `<div class="data-row"><span class="label"><strong>${escHtml(w.index)}</strong> · ${escHtml(w.label)}</span><span class="val" style="color:var(--yellow)">${w.start} → ${w.end}</span></div>`).join("") : `<div style="font-size:0.75rem;color:var(--muted)">No upcoming windows scheduled.</div>`);
+  }
+
   if (active) {
     if (card) card.style.display = "block";
     if (notice) notice.style.display = "none";

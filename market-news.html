@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Market News – Market Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./shared.css">
+<style>
+.news-wrap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 0; }
+@media (max-width: 900px) { .news-wrap { grid-template-columns: 1fr; } }
+.news-col { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px; max-height: 600px; overflow-y: auto; }
+.news-col h3 { font-family: var(--font-display); font-size: 0.8rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); border-bottom: 1px solid var(--border); padding-bottom: 10px; margin-bottom: 12px; position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.news-item { margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.news-item:last-child { border-bottom: none; }
+.news-item a { color: var(--text); text-decoration: none; font-size: 0.8rem; line-height: 1.5; display: block; transition: color 0.2s; }
+.news-item a:hover { color: var(--accent2); }
+.news-date { font-size: 0.68rem; color: var(--muted); margin-top: 3px; }
+</style>
+</head>
+<body>
+<nav class="dash-nav" id="dashNav"></nav>
+
+<div class="section-label" style="margin-top:4px">Market News</div>
+<div class="news-wrap">
+  <div class="news-col" id="etmarkets"><h3>ET Markets</h3><div class="content"><div class="skeleton"></div><div class="skeleton"></div></div></div>
+  <div class="news-col" id="livemint"><h3>LiveMint</h3><div class="content"><div class="skeleton"></div><div class="skeleton"></div></div></div>
+  <div class="news-col" id="bsmarkets"><h3>Business Standard</h3><div class="content"><div class="skeleton"></div><div class="skeleton"></div></div></div>
+</div>
+
+<div class="section-label">Important Announcements</div>
+<div class="grid-2">
+  <div class="panel"><h3>RBI &amp; Policy</h3><div id="annRBI"><div class="skeleton"></div><div class="skeleton"></div></div></div>
+  <div class="panel"><h3>Corporate Results &amp; NSE Announcements</h3><div id="annNSE"><div class="skeleton"></div><div class="skeleton"></div></div></div>
+</div>
+
+<script src="./shared.js"></script>
+<script>
+renderNav("market-news.html");
+
+const NEWS_BUNDLE_URL = NSE_WORKER_URL ? NSE_WORKER_URL.replace(/\/+$/, "") + "/news" : "";
+const RSS_FEEDS = {
+  etmarkets: "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms",
+  livemint:  "https://www.livemint.com/rss/markets",
+  bsmarkets: "https://www.business-standard.com/rss/markets-106.rss"
+};
+
+function renderRSSItems(colId, xmlText) {
+  const el = document.querySelector(`#${colId} .content`);
+  if (!el) return;
+  try {
+    const doc = new DOMParser().parseFromString(xmlText, "text/xml");
+    const items = [...doc.querySelectorAll("item")].slice(0, 15);
+    if (!items.length) throw new Error("empty");
+    el.innerHTML = items.map(it => {
+      const title = it.querySelector("title")?.textContent?.trim() || "";
+      const link = it.querySelector("link")?.textContent?.trim() || "#";
+      const pub = it.querySelector("pubDate")?.textContent?.trim() || "";
+      const dateStr = pub ? new Date(pub).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+      return `<div class="news-item"><a href="${escHtml(link)}" target="_blank" rel="noopener">${escHtml(title)}</a><div class="news-date">${escHtml(dateStr)}</div></div>`;
+    }).join("");
+  } catch {
+    el.innerHTML = `<div style="color:var(--muted);font-size:0.75rem">Feed unavailable</div>`;
+  }
+}
+
+async function loadAllNews() {
+  if (NEWS_BUNDLE_URL) {
+    try {
+      const r = await fetch(NEWS_BUNDLE_URL, { signal: AbortSignal.timeout(12000) });
+      if (r.ok) {
+        const data = await r.json();
+        for (const id of Object.keys(RSS_FEEDS)) {
+          if (data[id]) renderRSSItems(id, data[id]);
+        }
+        setNavUpdated();
+        return;
+      }
+    } catch {}
+  }
+  await Promise.allSettled(Object.entries(RSS_FEEDS).map(async ([id, url]) => {
+    try {
+      const r = await fetch(JINA_BASE + url, { signal: AbortSignal.timeout(15000) });
+      if (r.ok) renderRSSItems(id, await r.text());
+    } catch {
+      const el = document.querySelector(`#${id} .content`);
+      if (el) el.innerHTML = `<div style="color:var(--muted);font-size:0.75rem">Feed unavailable</div>`;
+    }
+  }));
+  setNavUpdated();
+}
+
+loadAllNews();
+setInterval(() => { if (!document.hidden) loadAllNews(); }, 900000);
+</script>
+</body>
+</html>

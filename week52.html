@@ -11,8 +11,11 @@
 .week52-table th {
   text-align: left; color: var(--muted); font-weight: 600; font-size: 0.68rem;
   letter-spacing: 0.08em; text-transform: uppercase; padding: 0 4px 8px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--border); cursor: pointer; user-select: none;
+  white-space: nowrap;
 }
+.week52-table th:hover { color: var(--text); }
+.sort-ind { margin-left: 4px; color: var(--accent); font-size: 0.65rem; }
 .week52-table td { padding: 6px 4px; border-bottom: 1px solid var(--border); vertical-align: middle; }
 .week52-table tr:last-child td { border-bottom: none; }
 .w52-bar-cell { width: 100px; }
@@ -34,13 +37,13 @@
     <table class="week52-table">
       <thead>
         <tr>
-          <th>Stock</th>
-          <th>Current</th>
-          <th>52W Low</th>
-          <th style="width:110px">Range Position</th>
-          <th>52W High</th>
-          <th>From High</th>
-          <th>From Low</th>
+          <th onclick="sort52W('symbol')">Stock<span class="sort-ind" id="sort-symbol"></span></th>
+          <th onclick="sort52W('current')">Current<span class="sort-ind" id="sort-current"></span></th>
+          <th onclick="sort52W('low52')">52W Low<span class="sort-ind" id="sort-low52"></span></th>
+          <th onclick="sort52W('pos')" style="width:110px">Range Position<span class="sort-ind" id="sort-pos"></span></th>
+          <th onclick="sort52W('high52')">52W High<span class="sort-ind" id="sort-high52"></span></th>
+          <th onclick="sort52W('fromHigh')">From High<span class="sort-ind" id="sort-fromHigh"></span></th>
+          <th onclick="sort52W('fromLow')">From Low<span class="sort-ind" id="sort-fromLow"></span></th>
         </tr>
       </thead>
       <tbody id="week52Body">
@@ -54,32 +57,57 @@
 <script>
 renderNav("week52.html");
 
+let week52Data = [];
+let sortCol = "symbol";
+let sortAsc = true;
+
+function sort52W(col) {
+  if (sortCol === col) sortAsc = !sortAsc;
+  else { sortCol = col; sortAsc = col === "symbol"; }
+  render52W();
+}
+
+function render52W() {
+  document.querySelectorAll(".sort-ind").forEach(el => el.textContent = "");
+  const ind = document.getElementById("sort-" + sortCol);
+  if (ind) ind.textContent = sortAsc ? "▲" : "▼";
+
+  const sorted = [...week52Data].sort((a, b) => {
+    const va = a[sortCol], vb = b[sortCol];
+    const cmp = typeof va === "string" ? va.localeCompare(vb) : va - vb;
+    return sortAsc ? cmp : -cmp;
+  });
+
+  const rows = sorted.map(s => `<tr>
+    <td style="font-weight:600;color:var(--text)">${escHtml(s.symbol)}</td>
+    <td style="color:var(--text)">₹${s.current.toFixed(1)}</td>
+    <td style="color:var(--red)">₹${s.low52.toFixed(1)}</td>
+    <td class="w52-bar-cell">
+      <div class="w52-track"><div class="w52-fill" style="width:100%"></div>
+      <div class="w52-dot" style="left:${s.pos.toFixed(0)}%"></div></div>
+    </td>
+    <td style="color:var(--green)">₹${s.high52.toFixed(1)}</td>
+    <td style="color:${s.fromHigh < -20 ? "#ef4444" : "#f59e0b"}">${s.fromHigh.toFixed(1)}%</td>
+    <td style="color:${s.fromLow > 20 ? "#22c55e" : "#94a3b8"}">${s.fromLow > 0 ? "+" : ""}${s.fromLow.toFixed(1)}%</td>
+  </tr>`).join("");
+  document.getElementById("week52Body").innerHTML = rows || `<tr><td colspan="7" style="color:var(--muted);padding:16px;text-align:center">No data</td></tr>`;
+}
+
 async function load52Week() {
   try {
     const stocks = await getNifty50Stocks();
-    const rows = stocks.map(s => {
+    week52Data = stocks.map(s => {
       const current = parseFloat(s.lastPrice);
       const high52  = parseFloat(s.yearHigh);
       const low52   = parseFloat(s.yearLow);
-      if (!(current > 0 && high52 > 0 && low52 > 0)) return "";
+      if (!(current > 0 && high52 > 0 && low52 > 0)) return null;
       const range = high52 - low52;
-      const pos = range > 0 ? Math.min(100, Math.max(0, (current - low52) / range * 100)).toFixed(0) : 50;
-      const fromHigh = ((current - high52) / high52 * 100).toFixed(1);
-      const fromLow  = ((current - low52)  / low52  * 100).toFixed(1);
-      return `<tr>
-        <td style="font-weight:600;color:var(--text)">${escHtml(s.symbol)}</td>
-        <td style="color:var(--text)">₹${current.toFixed(1)}</td>
-        <td style="color:var(--red)">₹${low52.toFixed(1)}</td>
-        <td class="w52-bar-cell">
-          <div class="w52-track"><div class="w52-fill" style="width:100%"></div>
-          <div class="w52-dot" style="left:${pos}%"></div></div>
-        </td>
-        <td style="color:var(--green)">₹${high52.toFixed(1)}</td>
-        <td style="color:${parseFloat(fromHigh)<-20?"#ef4444":"#f59e0b"}">${fromHigh}%</td>
-        <td style="color:${parseFloat(fromLow)>20?"#22c55e":"#94a3b8"}">${parseFloat(fromLow)>0?"+":""}${fromLow}%</td>
-      </tr>`;
-    }).filter(Boolean).join("");
-    document.getElementById("week52Body").innerHTML = rows || `<tr><td colspan="7" style="color:var(--muted);padding:16px;text-align:center">No data</td></tr>`;
+      const pos = range > 0 ? Math.min(100, Math.max(0, (current - low52) / range * 100)) : 50;
+      const fromHigh = (current - high52) / high52 * 100;
+      const fromLow  = (current - low52)  / low52  * 100;
+      return { symbol: s.symbol, current, low52, pos, high52, fromHigh, fromLow };
+    }).filter(Boolean);
+    render52W();
   } catch {
     document.getElementById("week52Body").innerHTML = `<tr><td colspan="7" style="color:var(--muted);padding:16px;text-align:center">52-week data unavailable — NSE feed could not be reached</td></tr>`;
   }

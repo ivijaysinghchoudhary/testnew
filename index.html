@@ -631,6 +631,20 @@ async function loadNiftyChart(range = "1d") {
   } catch {}
 }
 
+function resetSignalUI() {
+  const log = document.getElementById("sigLog");
+  if (log) log.innerHTML = `<div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals yet today</div>`;
+  const dir = document.getElementById("sigDirection");
+  if (dir) { dir.textContent = "⏳ Waiting..."; dir.style.color = "#f59e0b"; }
+  const sub = document.getElementById("sigSubtitle");
+  if (sub) sub.textContent = "Waiting for market data";
+  const pcrCount = document.getElementById("pcrDataPoints");
+  if (pcrCount) pcrCount.textContent = "0";
+}
+
+flushStaleIntradaySignals(resetSignalUI);
+setInterval(() => flushStaleIntradaySignals(resetSignalUI), 15000);
+
 updateClock();
 setInterval(updateClock, 1000);
 loadBaseDashboard();

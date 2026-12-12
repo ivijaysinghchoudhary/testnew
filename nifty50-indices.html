@@ -56,6 +56,13 @@
 .index-card .idx-name { font-size: 0.7rem; color: var(--muted); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
 .index-card .idx-price { font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; }
 .index-card .idx-change { font-size: 0.78rem; font-weight: 600; }
+.heatmap-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+@media (max-width: 768px) { .heatmap-grid { grid-template-columns: repeat(2, 1fr); } }
+.hm-cell { border-radius: 8px; padding: 12px 10px; text-align: center; cursor: default; transition: transform 0.15s, opacity 0.15s; }
+.hm-cell:hover { transform: scale(1.03); opacity: 0.95; }
+.hm-name { font-size: 0.7rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: rgba(255,255,255,0.85); margin-bottom: 6px; }
+.hm-pct { font-size: 1.1rem; font-weight: 800; color: #fff; }
+.hm-price { font-size: 0.68rem; color: rgba(255,255,255,0.65); margin-top: 3px; }
 </style>
 </head>
 <body>
@@ -89,6 +96,18 @@
   <div class="index-card"><div class="idx-name">Nifty IT</div><div class="idx-price" id="idx-it">—</div><div class="idx-change" id="idx-it-c">—</div></div>
   <div class="index-card"><div class="idx-name">Nifty Midcap</div><div class="idx-price" id="idx-mid">—</div><div class="idx-change" id="idx-mid-c">—</div></div>
   <div class="index-card"><div class="idx-name">India VIX</div><div class="idx-price" id="idx-vix">—</div><div class="idx-change" id="idx-vix-c">—</div></div>
+</div>
+
+<!-- ── SECTOR HEATMAP ── -->
+<div class="section-label">Sector Heatmap</div>
+<div class="panel">
+  <h3>Nifty Sectoral Indices - % Change</h3>
+  <div class="heatmap-grid" id="sectorHeatmap">
+    <div class="skeleton" style="height:80px;border-radius:8px"></div>
+    <div class="skeleton" style="height:80px;border-radius:8px"></div>
+    <div class="skeleton" style="height:80px;border-radius:8px"></div>
+    <div class="skeleton" style="height:80px;border-radius:8px"></div>
+  </div>
 </div>
 
 <script src="./shared.js"></script>
@@ -193,6 +212,24 @@ async function loadIndices() {
       const change = last - prevClose;
       const pct = prevClose > 0 ? (change / prevClose * 100).toFixed(2) : "0.00";
       updateIndexCard("idx-" + idx.id, "idx-" + idx.id + "-c", last, change, pct);
+    }
+    const sectorMap = {
+      "NIFTY BANK": "Banking", "NIFTY IT": "IT", "NIFTY PHARMA": "Pharma", "NIFTY AUTO": "Auto",
+      "NIFTY FMCG": "FMCG", "NIFTY METAL": "Metal", "NIFTY ENERGY": "Energy", "NIFTY REALTY": "Realty"
+    };
+    const hm = document.getElementById("sectorHeatmap");
+    if (hm) {
+      hm.innerHTML = Object.entries(sectorMap).map(([nseName, label]) => {
+        const idx = findIndex(rows, nseName);
+        if (!idx) return "";
+        const pct = parseFloat(idx.percentChange || 0);
+        const color = pct >= 0 ? "#22c55e" : "#ef4444";
+        return `<div class="hm-cell" style="background:var(--surface2);border:1px solid ${color}55">
+          <div class="hm-name">${label}</div>
+          <div class="hm-pct" style="color:${color}">${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%</div>
+          <div class="hm-price">${parseFloat(idx.last || 0).toFixed(2)}</div>
+        </div>`;
+      }).join("");
     }
   } catch {
     for (const idx of keyIndices) {

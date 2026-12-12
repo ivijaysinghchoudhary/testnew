@@ -184,7 +184,8 @@ function renderNav(activeFile) {
   const links = [
     { href: "index.html", label: "🏠 Base Dashboard" },
     { href: "nifty50-indices.html", label: "📈 Nifty 50 & Key Indices" },
-    { href: "global-52week.html", label: "🌍 Global, Crypto & 52W" },
+    { href: "global-52week.html", label: "🌍 Global & Crypto" },
+    { href: "week52.html", label: "📊 52W High/Low" },
     { href: "msci-rebalance.html", label: "⚖️ MSCI Rebalance" },
     { href: "fii-dii.html", label: "🏦 FII / DII Activity" }
   ];

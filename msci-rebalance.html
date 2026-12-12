@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>MSCI Rebalance – Market Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./shared.css">
+<style>
+.msci-event {
+  margin: 12px 0 18px;
+  padding: 15px 17px;
+  border: 1px solid rgba(245,158,11,0.42);
+  border-left: 4px solid #f59e0b;
+  border-radius: 10px;
+  background: linear-gradient(110deg, rgba(245,158,11,0.09), var(--surface));
+  color: var(--text);
+}
+.msci-event-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
+.msci-event-title { font-size:0.88rem; font-weight:800; letter-spacing:0.02em; }
+.msci-event-tag { font-size:0.64rem; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; padding:3px 8px; border-radius:5px; background:rgba(245,158,11,0.17); color:#fbbf24; }
+.msci-event-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
+.msci-event-block { min-width:0; padding:9px 10px; border-radius:7px; background:rgba(0,0,0,0.13); font-size:0.73rem; line-height:1.55; }
+.msci-event-block strong { display:block; margin-bottom:4px; color:var(--text); font-size:0.72rem; }
+.msci-event-note { margin-top:9px; color:var(--muted2); font-size:0.7rem; line-height:1.6; }
+.msci-event a { color:var(--accent2); text-decoration:none; }
+.msci-event a:hover { text-decoration:underline; }
+@media (max-width: 760px) { .msci-event-grid { grid-template-columns:1fr; } }
+</style>
+</head>
+<body>
+<nav class="dash-nav" id="dashNav"></nav>
+
+<div class="section-label" style="margin-top:4px">MSCI Rebalance Alerts (Auto 1-Week Window)</div>
+
+<div class="panel" id="msciInactiveNotice" style="display:none">
+  <h3>No Active MSCI Rebalance</h3>
+  <p style="font-size:0.8rem;color:var(--muted2);line-height:1.6">
+    MSCI rebalance updates are displayed automatically for <strong>7 days</strong> when an index review is announced/effective.
+    Currently (<span id="msciTodayLabel"></span>), there is no active MSCI rebalance within its 1-week window.
+  </p>
+  <button onclick="document.getElementById('msciRebalanceEvent').style.display='block';this.style.display='none'"
+    style="margin-top:10px;background:var(--surface2);border:1px solid var(--border2);color:var(--muted2);padding:5px 12px;border-radius:6px;font-size:0.72rem;cursor:pointer">
+    Show Last Archived Rebalance (Nov 2026)
+  </button>
+</div>
+
+<div class="msci-event" id="msciRebalanceEvent" style="display:none">
+  <div class="msci-event-head">
+    <div class="msci-event-title">MSCI November 2026 Rebalance</div>
+    <span class="msci-event-tag" id="msciEventStatus">Effective after close · 30 Nov 2026</span>
+  </div>
+  <div class="msci-event-grid">
+    <div class="msci-event-block">
+      <strong>Global Standard · new additions / deletion</strong>
+      <span style="color:var(--green)">Additions:</span> Coforge (~$630m), LIC (~$468m), Adani Green Energy (~$348m), Meesho (~$307m)<br>
+      <span style="color:var(--red)">Deletion:</span> PI Industries (~$119m estimated outflow)<br>
+      <span style="color:var(--muted2)">ICICI Prudential Life is separately shown as a deletion in the MSCI India Domestic public list. Index scope matters.</span>
+    </div>
+    <div class="msci-event-block">
+      <strong>Existing constituents · 11 expected weight increases</strong>
+      <span style="color:var(--green)">Groww / Billionbrains (~$97m), Lenskart (~$85m), JSW Steel (~$69m), Adani Energy Solutions (~$60m), Coal India (~$52m), Paytm (~$48m), Bharat Forge (~$24m), Oracle Financial Services (~$23m), Zydus Lifesciences (~$20m), Vedanta (~$20m), Bosch (~$10m).</span>
+    </div>
+    <div class="msci-event-block">
+      <strong>Existing constituents · 9 expected weight decreases</strong>
+      <span style="color:var(--red)">NTPC (~$97m), Eicher Motors (~$65m), Grasim (~$64m), REC (~$45m), HAL (~$44m), Cipla (~$38m), GAIL (~$36m), MRF (~$30m), Siemens India (~$10m).</span>
+    </div>
+    <div class="msci-event-block">
+      <strong>India Small Cap · additions / removals</strong>
+      <span style="color:var(--green)">11 additions:</span> Aequs, Apollo Micro Systems, AXISCADES, Diamond Power, E2E Networks, HUDCO, Molbio Diagnostics, PI Industries, SG Mart, Shadowfax and Viyash Scientific.<br>
+      <span style="color:var(--red)">29 deletions:</span> includes Coforge (~$97m estimated Small Cap outflow as it moves to Standard), HCC, Praj Industries, Happiest Minds, India Cements, Jupiter Wagons and others. Small Cap list changes are distinct from Standard Index additions/deletions.
+    </div>
+  </div>
+  <div class="msci-event-note">
+    <b>How to read the flow estimates:</b> Figures above are Nuvama Alternative & Quantitative Research estimates reported by Outlook Money, not confirmed fund orders. The four Standard additions total about $1.75bn estimated inflows; PI Industries has about $119m estimated outflow. Small Cap removals/additions should not be confused with a stock leaving MSCI altogether.
+    <br><b>Trading interpretation:</b> treat additions / weight increases as potential passive buying pressure and deletions / weight decreases as potential passive selling pressure. Actual price impact depends on pre-positioning, liquidity, free-float weights and market direction. Watch relative volume and closing-auction activity; do not use the flow list alone as a buy/sell signal. Keep the dashboard's existing 15:00 cutoff for fresh entries.
+    <br>Sources: <a href="https://msci.gcs-web.com/news-releases/news-release-details/msci-equity-indexes-november-2026-index-review" target="_blank" rel="noopener">MSCI November review</a> · <a href="https://www.msci.com/eqb/gimi/stddomindex/MSCI_Nov26_IndiaDom_PublicList.pdf" target="_blank" rel="noopener">MSCI India Domestic list</a> · <a href="https://www.msci.com/eqb/gimi/smallcapdom/MSCI_Nov26_SC_IndiaDom_PublicList.pdf" target="_blank" rel="noopener">MSCI India Domestic Small Cap list</a> · <a href="https://www.outlookmoney.com/invest/msci-november-2026-index-review-lic-coforge-meesho-adani-green-inflows-outflows" target="_blank" rel="noopener">Outlook Money / Nuvama stock-level estimates</a> · <a href="https://www.livemint.com/market/stock-market-news/msci-rejig-alert-adani-green-coforge-groww-ntpc-lic-among-stocks-to-see-action-on-monday-november-30-check-list-11795928001522.html" target="_blank" rel="noopener">Mint rebalance preview</a>.
+  </div>
+</div>
+
+<script src="./shared.js"></script>
+<script>
+renderNav("msci-rebalance.html");
+
+// Each MSCI rebalance event is visible for 1 week (7 days) when news is out.
+// Add future MSCI review windows here (start/end in YYYY-MM-DD IST).
+const MSCI_WINDOWS = [
+  { id: "nov-2026", start: "2026-11-24", end: "2026-12-01" }
+];
+
+(function checkMsciWindow() {
+  const today = dateKey(istNow().date);
+  const active = MSCI_WINDOWS.find(w => today >= w.start && today <= w.end);
+  const card = document.getElementById("msciRebalanceEvent");
+  const notice = document.getElementById("msciInactiveNotice");
+  const lbl = document.getElementById("msciTodayLabel");
+  if (lbl) lbl.textContent = today;
+  if (active) {
+    if (card) card.style.display = "block";
+    if (notice) notice.style.display = "none";
+  } else {
+    if (card) card.style.display = "none";
+    if (notice) notice.style.display = "block";
+  }
+})();
+</script>
+</body>
+</html>

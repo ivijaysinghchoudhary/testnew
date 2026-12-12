@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nifty 50 & Key Indices – Market Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./shared.css">
+<style>
+.ticker-wrapper {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 16px;
+  padding: 10px 14px;
+}
+.ticker-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 4px;
+}
+@media (max-width: 900px)  { .ticker-grid { grid-template-columns: repeat(5, 1fr); } }
+@media (max-width: 500px)  { .ticker-grid { grid-template-columns: repeat(3, 1fr); } }
+.ticker-cell {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 0.72rem;
+  line-height: 1.4;
+}
+.ticker-cell .tc-name { font-weight: 700; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ticker-cell .tc-price { font-size: 0.68rem; }
+.ticker-cell .tc-chg   { font-size: 0.65rem; font-weight: 600; }
+.ticker-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 8px;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.ticker-page-dots { display: flex; gap: 4px; }
+.ticker-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--border2); cursor: pointer; }
+.ticker-dot.active { background: var(--accent); }
+.index-card {
+  background: var(--surface2);
+  border: 1px solid var(--border2);
+  border-radius: 10px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.index-card .idx-name { font-size: 0.7rem; color: var(--muted); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; }
+.index-card .idx-price { font-family: var(--font-display); font-size: 1.2rem; font-weight: 700; }
+.index-card .idx-change { font-size: 0.78rem; font-weight: 600; }
+</style>
+</head>
+<body>
+<nav class="dash-nav" id="dashNav"></nav>
+
+<!-- ── NIFTY 50 ALL STOCKS ── -->
+<div class="section-label" style="margin-top:4px">Nifty 50 — All Stocks</div>
+<div class="ticker-wrapper">
+  <div class="ticker-meta">
+    <span>Nifty 50 — All Stocks <span id="tickerUpdated" style="color:var(--muted)"></span></span>
+    <div style="display:flex;align-items:center;gap:10px">
+      <span id="tickerPageLabel" style="color:var(--muted2)">Page 1/5</span>
+      <div class="ticker-page-dots" id="tickerDots"></div>
+      <button onclick="tickerPrev()" style="background:var(--surface2);border:1px solid var(--border2);color:var(--muted2);padding:2px 8px;border-radius:5px;cursor:pointer;font-size:0.72rem">‹</button>
+      <button onclick="tickerNext()" style="background:var(--surface2);border:1px solid var(--border2);color:var(--muted2);padding:2px 8px;border-radius:5px;cursor:pointer;font-size:0.72rem">›</button>
+      <button id="tickerPlayBtn" onclick="toggleTickerAuto()" style="background:var(--surface2);border:1px solid var(--border2);color:var(--accent);padding:2px 8px;border-radius:5px;cursor:pointer;font-size:0.72rem">⏸</button>
+    </div>
+  </div>
+  <div class="ticker-grid" id="tickerGrid">
+    <div class="skeleton" style="height:50px;border-radius:6px"></div>
+    <div class="skeleton" style="height:50px;border-radius:6px"></div>
+    <div class="skeleton" style="height:50px;border-radius:6px"></div>
+  </div>
+</div>
+
+<!-- ── KEY INDICES ── -->
+<div class="section-label">Key Indices</div>
+<div class="grid-5" id="indicesRow">
+  <div class="index-card"><div class="idx-name">Nifty 50</div><div class="idx-price" id="idx-nifty">—</div><div class="idx-change" id="idx-nifty-c">—</div></div>
+  <div class="index-card"><div class="idx-name">Bank Nifty</div><div class="idx-price" id="idx-bank">—</div><div class="idx-change" id="idx-bank-c">—</div></div>
+  <div class="index-card"><div class="idx-name">Nifty IT</div><div class="idx-price" id="idx-it">—</div><div class="idx-change" id="idx-it-c">—</div></div>
+  <div class="index-card"><div class="idx-name">Nifty Midcap</div><div class="idx-price" id="idx-mid">—</div><div class="idx-change" id="idx-mid-c">—</div></div>
+  <div class="index-card"><div class="idx-name">India VIX</div><div class="idx-price" id="idx-vix">—</div><div class="idx-change" id="idx-vix-c">—</div></div>
+</div>
+
+<script src="./shared.js"></script>
+<script>
+renderNav("nifty50-indices.html");
+
+const TICKER_PAGE_SIZE = 10;
+let tickerData = [];
+let tickerPage = 0;
+let tickerAutoInterval = null;
+let tickerAutoPlay = true;
+
+function renderTickerPage() {
+  const start = tickerPage * TICKER_PAGE_SIZE;
+  const slice = tickerData.slice(start, start + TICKER_PAGE_SIZE);
+  const grid = document.getElementById("tickerGrid");
+  if (!grid || !slice.length) return;
+  const totalPages = Math.ceil(tickerData.length / TICKER_PAGE_SIZE) || 5;
+  grid.innerHTML = slice.map(s => {
+    const color = s.chg >= 0 ? "#22c55e" : "#ef4444";
+    return `<div class="ticker-cell">
+      <div class="tc-name">${escHtml(s.name)}</div>
+      <div class="tc-price" style="color:var(--text)">₹${s.price}</div>
+      <div class="tc-chg" style="color:${color}">${s.chg >= 0 ? "▲" : "▼"} ${Math.abs(s.chgPct)}%</div>
+    </div>`;
+  }).join("");
+  const dots = document.getElementById("tickerDots");
+  if (dots) dots.innerHTML = Array.from({length: totalPages}, (_, i) =>
+    `<div class="ticker-dot ${i === tickerPage ? "active" : ""}" onclick="goTickerPage(${i})"></div>`
+  ).join("");
+  const lbl = document.getElementById("tickerPageLabel");
+  if (lbl) lbl.textContent = `Page ${tickerPage + 1}/${totalPages}`;
+}
+
+function tickerNext() { const tp = Math.ceil(tickerData.length/TICKER_PAGE_SIZE)||5; tickerPage=(tickerPage+1)%tp; renderTickerPage(); }
+function tickerPrev() { const tp = Math.ceil(tickerData.length/TICKER_PAGE_SIZE)||5; tickerPage=(tickerPage-1+tp)%tp; renderTickerPage(); }
+function goTickerPage(p) { tickerPage = p; renderTickerPage(); }
+
+function toggleTickerAuto() {
+  tickerAutoPlay = !tickerAutoPlay;
+  const btn = document.getElementById("tickerPlayBtn");
+  if (tickerAutoPlay) {
+    clearInterval(tickerAutoInterval);
+    tickerAutoInterval = setInterval(tickerNext, 4000);
+    if (btn) { btn.textContent = "⏸"; btn.style.color = "var(--accent)"; }
+  } else {
+    clearInterval(tickerAutoInterval);
+    if (btn) { btn.textContent = "▶"; btn.style.color = "var(--muted2)"; }
+  }
+}
+
+async function loadTicker() {
+  try {
+    const rows = await getNifty50Stocks();
+    tickerData = rows.map(s => ({
+      name: s.symbol,
+      price: parseFloat(s.lastPrice).toFixed(1),
+      chg: parseFloat(s.change ?? (s.lastPrice - s.previousClose)),
+      chgPct: parseFloat(parseFloat(s.pChange ?? 0).toFixed(2))
+    })).filter(s => s.price !== "NaN");
+    const upd = document.getElementById("tickerUpdated");
+    if (upd) upd.textContent = "· " + new Date().toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata",hour:"2-digit",minute:"2-digit"});
+    renderTickerPage();
+    if (tickerAutoPlay) { clearInterval(tickerAutoInterval); tickerAutoInterval = setInterval(tickerNext, 4000); }
+  } catch {
+    const syms = ["RELIANCE","TCS","HDFCBANK","ICICIBANK","INFY","HINDUNILVR","ITC","LT","SBIN","BHARTIARTL"];
+    const qs = await Promise.all(syms.map(s => yahooQuote(s + ".NS")));
+    tickerData = qs.map((q, i) => q ? ({
+      name: syms[i], price: q.price.toFixed(1),
+      chg: q.price - q.prevClose,
+      chgPct: parseFloat(((q.price - q.prevClose) / q.prevClose * 100).toFixed(2))
+    }) : null).filter(Boolean);
+    renderTickerPage();
+  }
+}
+
+const keyIndices = [
+  { id: "nifty", name: "NIFTY 50",        yahoo: "^NSEI" },
+  { id: "bank",  name: "NIFTY BANK",      yahoo: "^NSEBANK" },
+  { id: "it",    name: "NIFTY IT",        yahoo: "^CNXIT" },
+  { id: "mid",   name: "NIFTY MIDCAP 100",yahoo: "NIFTY_MIDCAP_100.NS" },
+  { id: "vix",   name: "INDIA VIX",       yahoo: "^INDIAVIX" }
+];
+
+function updateIndexCard(priceId, changeId, price, change, pct) {
+  const color = change >= 0 ? "#22c55e" : "#ef4444";
+  const pe = document.getElementById(priceId);
+  const ce = document.getElementById(changeId);
+  if (pe) { pe.textContent = price.toFixed(2); pe.style.color = color; }
+  if (ce) { ce.textContent = (change >= 0 ? "▲ " : "▼ ") + Math.abs(change).toFixed(2) + " (" + Math.abs(pct) + "%)"; ce.style.color = color; }
+}
+
+async function loadIndices() {
+  try {
+    const rows = await getAllIndices();
+    for (const idx of keyIndices) {
+      const found = findIndex(rows, idx.name);
+      if (!found) continue;
+      const last = parseFloat(found.last);
+      const prevClose = parseFloat(found.previousClose);
+      if (!(last > 0)) continue;
+      const change = last - prevClose;
+      const pct = prevClose > 0 ? (change / prevClose * 100).toFixed(2) : "0.00";
+      updateIndexCard("idx-" + idx.id, "idx-" + idx.id + "-c", last, change, pct);
+    }
+  } catch {
+    for (const idx of keyIndices) {
+      try {
+        const q = await yahooQuote(idx.yahoo);
+        if (!q) continue;
+        updateIndexCard("idx-" + idx.id, "idx-" + idx.id + "-c", q.price, q.price - q.prevClose, ((q.price - q.prevClose) / q.prevClose * 100).toFixed(2));
+      } catch {}
+    }
+  }
+}
+
+loadTicker();
+loadIndices();
+setInterval(() => {
+  if (!document.hidden && getMarketSession().isTradingDay) {
+    loadTicker();
+    loadIndices();
+  }
+}, 60000);
+</script>
+</body>
+</html>

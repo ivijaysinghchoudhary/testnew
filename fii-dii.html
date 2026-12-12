@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>FII / DII Activity – Market Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./shared.css">
+<style>
+.tab-bar { display: flex; gap: 4px; margin-bottom: 12px; border-bottom: 1px solid var(--border); padding-bottom: 0; }
+.tab-btn {
+  background: none; border: none; border-bottom: 2px solid transparent; color: var(--muted);
+  font-family: 'Inter', sans-serif; font-size: 0.75rem; font-weight: 600; padding: 6px 14px;
+  cursor: pointer; transition: all 0.15s; margin-bottom: -1px; letter-spacing: 0.04em;
+}
+.tab-btn:hover { color: var(--text); }
+.tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+.tab-pane { display: none; }
+.tab-pane.active { display: block; }
+.fiidii-table { width: 100%; border-collapse: collapse; font-size: 0.78rem; }
+.fiidii-table th {
+  text-align: right; color: var(--muted); font-weight: 600; font-size: 0.68rem;
+  letter-spacing: 0.06em; text-transform: uppercase; padding: 0 8px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.fiidii-table th:first-child { text-align: left; }
+.fiidii-table td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: right; }
+.fiidii-table td:first-child { text-align: left; color: var(--muted2); font-size: 0.73rem; }
+.fiidii-table tr:last-child td { border-bottom: none; }
+.fiidii-net-pos { color: var(--green); font-weight: 700; }
+.fiidii-net-neg { color: var(--red); font-weight: 700; }
+.fiidii-summary { display: flex; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.fiidii-card {
+  flex: 1; min-width: 100px; background: var(--surface2); border: 1px solid var(--border2);
+  border-radius: 8px; padding: 10px 12px; text-align: center;
+}
+.fiidii-card .fc-label { font-size: 0.65rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
+.fiidii-card .fc-val { font-size: 1.05rem; font-weight: 700; }
+</style>
+</head>
+<body>
+<nav class="dash-nav" id="dashNav"></nav>
+
+<div class="section-label" style="margin-top:4px">FII / DII Activity</div>
+<div class="panel">
+  <h3>Foreign &amp; Domestic Institutional Flows</h3>
+  <div class="tab-bar">
+    <button class="tab-btn active" onclick="switchFIITab('today',this)">Today</button>
+    <button class="tab-btn" onclick="switchFIITab('week',this)">This Week</button>
+    <button class="tab-btn" onclick="switchFIITab('prevweek',this)">Previous Week</button>
+  </div>
+
+  <div class="tab-pane active" id="fii-tab-today">
+    <div class="fiidii-summary" id="fiiSummaryToday">
+      <div class="fiidii-card"><div class="fc-label">FII Net</div><div class="fc-val" id="fiiNetToday">—</div></div>
+      <div class="fiidii-card"><div class="fc-label">DII Net</div><div class="fc-val" id="diiNetToday">—</div></div>
+      <div class="fiidii-card"><div class="fc-label">Combined</div><div class="fc-val" id="combinedToday">—</div></div>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="fiidii-table">
+        <thead><tr><th>Date</th><th>FII Buy</th><th>FII Sell</th><th>FII Net</th><th>DII Buy</th><th>DII Sell</th><th>DII Net</th></tr></thead>
+        <tbody id="fiiBodyToday"><tr><td colspan="7" style="color:var(--muted);padding:12px;text-align:center">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tab-pane" id="fii-tab-week">
+    <div class="fiidii-summary">
+      <div class="fiidii-card"><div class="fc-label">FII Weekly Net</div><div class="fc-val" id="fiiNetWeek">—</div></div>
+      <div class="fiidii-card"><div class="fc-label">DII Weekly Net</div><div class="fc-val" id="diiNetWeek">—</div></div>
+      <div class="fiidii-card"><div class="fc-label">Combined</div><div class="fc-val" id="combinedWeek">—</div></div>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="fiidii-table">
+        <thead><tr><th>Date</th><th>FII Buy</th><th>FII Sell</th><th>FII Net</th><th>DII Buy</th><th>DII Sell</th><th>DII Net</th></tr></thead>
+        <tbody id="fiiBodyWeek"><tr><td colspan="7" style="color:var(--muted);padding:12px;text-align:center">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="tab-pane" id="fii-tab-prevweek">
+    <div class="fiidii-summary">
+      <div class="fiidii-card"><div class="fc-label">FII Prev Week Net</div><div class="fc-val" id="fiiNetPrevWeek">—</div></div>
+      <div class="fiidii-card"><div class="fc-label">DII Prev Week Net</div><div class="fc-val" id="diiNetPrevWeek">—</div></div>
+      <div class="fiidii-card"><div class="fc-label">Combined</div><div class="fc-val" id="combinedPrevWeek">—</div></div>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="fiidii-table">
+        <thead><tr><th>Date</th><th>FII Buy</th><th>FII Sell</th><th>FII Net</th><th>DII Buy</th><th>DII Sell</th><th>DII Net</th></tr></thead>
+        <tbody id="fiiBodyPrevWeek"><tr><td colspan="7" style="color:var(--muted);padding:12px;text-align:center">Loading...</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div style="margin-top:10px;font-size:0.7rem;color:var(--muted)">
+    ₹ in Crores &nbsp;|&nbsp; Latest: <a href="https://www.nseindia.com/reports/fii-dii" target="_blank" style="color:var(--accent)">NSE India</a>
+    &nbsp;·&nbsp; History: <a href="https://economictimes.indiatimes.com/markets/fii-dii-activity/cash-provisional" target="_blank" style="color:var(--accent)">ET Markets</a>
+    (provisional equity cash figures)
+  </div>
+</div>
+
+<script src="./shared.js"></script>
+<script>
+renderNav("fii-dii.html");
+
+function switchFIITab(tab, btn) {
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+  document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+  btn.classList.add("active");
+  document.getElementById("fii-tab-" + tab).classList.add("active");
+}
+
+function fmtCr(val) {
+  const n = parseFloat(val);
+  const abs = Math.abs(n);
+  const formatted = abs >= 1000 ? "₹" + (abs / 1000).toFixed(2) + "K Cr" : "₹" + abs.toFixed(0) + " Cr";
+  return { str: (n >= 0 ? "+" : "-") + formatted, color: n >= 0 ? "#22c55e" : "#ef4444" };
+}
+
+function renderFIITable(tbodyId, rows, emptyMsg = "No data available") {
+  if (!rows.length) {
+    document.getElementById(tbodyId).innerHTML = `<tr><td colspan="7" style="color:var(--muted);padding:12px;text-align:center">${emptyMsg}</td></tr>`;
+    return;
+  }
+  let html = "";
+  for (const r of rows) {
+    const fNet = r.fiiBuy - r.fiiSell;
+    const dNet = r.diiBuy - r.diiSell;
+    const fn = fmtCr(fNet), dn = fmtCr(dNet);
+    html += `<tr>
+      <td>${escHtml(r.date)}</td>
+      <td style="color:var(--green)">₹${Math.round(r.fiiBuy).toLocaleString("en-IN")}</td>
+      <td style="color:var(--red)">₹${Math.round(r.fiiSell).toLocaleString("en-IN")}</td>
+      <td class="${fNet >= 0 ? "fiidii-net-pos" : "fiidii-net-neg"}">${fn.str}</td>
+      <td style="color:var(--green)">₹${Math.round(r.diiBuy).toLocaleString("en-IN")}</td>
+      <td style="color:var(--red)">₹${Math.round(r.diiSell).toLocaleString("en-IN")}</td>
+      <td class="${dNet >= 0 ? "fiidii-net-pos" : "fiidii-net-neg"}">${dn.str}</td>
+    </tr>`;
+  }
+  document.getElementById(tbodyId).innerHTML = html;
+}
+
+function updateFIISummary(suffix, rows) {
+  const fe = document.getElementById("fiiNet" + suffix);
+  const de = document.getElementById("diiNet" + suffix);
+  const ce = document.getElementById("combined" + suffix);
+  if (!rows.length) {
+    for (const el of [fe, de, ce]) { if (!el) continue; el.textContent = "—"; el.style.color = "var(--muted)"; }
+    return;
+  }
+  const fiiTotal = rows.reduce((a, r) => a + (r.fiiBuy - r.fiiSell), 0);
+  const diiTotal = rows.reduce((a, r) => a + (r.diiBuy - r.diiSell), 0);
+  const combined = fiiTotal + diiTotal;
+  const fn = fmtCr(fiiTotal), dn = fmtCr(diiTotal), cn = fmtCr(combined);
+  if (fe) { fe.textContent = fn.str; fe.style.color = fn.color; }
+  if (de) { de.textContent = dn.str; de.style.color = dn.color; }
+  if (ce) { ce.textContent = cn.str; ce.style.color = cn.color; }
+}
+
+const ET_FII_URL = "https://economictimes.indiatimes.com/markets/fii-dii-activity/cash-provisional";
+const FII_MONTHS = { jan:0, feb:1, mar:2, apr:3, may:4, jun:5, jul:6, aug:7, sep:8, oct:9, nov:10, dec:11 };
+
+function parseFIIDate(value) {
+  if (value instanceof Date && !isNaN(value)) return value;
+  const s = String(value || "").trim();
+  let m = s.match(/^(\d{1,2})-([A-Za-z]{3})-(\d{4})$/);
+  if (m) {
+    const mon = FII_MONTHS[m[2].toLowerCase()];
+    return mon == null ? null : new Date(+m[3], mon, +m[1]);
+  }
+  m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+  const d = new Date(s);
+  return isNaN(d) ? null : d;
+}
+
+function fiiDateLabel(d) {
+  const mon = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][d.getMonth()];
+  return `${String(d.getDate()).padStart(2,"0")}-${mon}-${d.getFullYear()}`;
+}
+
+function fiiNum(v) {
+  const n = parseFloat(String(v).replace(/,/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+
+function parseETFIIText(txt, ref = new Date()) {
+  const src = String(txt || "");
+  const start = src.indexOf("FII & DII Buy-Sell Activity");
+  const end = src.indexOf("Disclaimer", start >= 0 ? start : 0);
+  const section = start >= 0 ? src.slice(start, end > start ? end : undefined) : src;
+  const re = /(\d{1,2}\s+[A-Za-z]{3}(?:\s+\d{4})?)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)\s+(-?[\d,]+(?:\.\d+)?)/g;
+  const rows = new Map();
+  let m;
+  while ((m = re.exec(section))) {
+    const parts = m[1].trim().split(/\s+/);
+    const day = +parts[0], mon = FII_MONTHS[String(parts[1]).toLowerCase()];
+    if (mon == null) continue;
+    let d = parts[2] ? new Date(+parts[2], mon, day) : new Date(ref.getFullYear(), mon, day);
+    if (!parts[2] && d.getTime() - ref.getTime() > 7 * 86400000) d = new Date(ref.getFullYear() - 1, mon, day);
+    if (isNaN(d)) continue;
+    const key = fiiDateLabel(d);
+    const fiiBuy = Math.abs(fiiNum(m[2])), fiiSell = Math.abs(fiiNum(m[3]));
+    const diiBuy = Math.abs(fiiNum(m[5])), diiSell = Math.abs(fiiNum(m[6]));
+    if (!fiiBuy && !fiiSell && !diiBuy && !diiSell) continue;
+    rows.set(key, { date: key, dateObj: d, fiiBuy, fiiSell, diiBuy, diiSell });
+  }
+  return [...rows.values()];
+}
+
+async function fetchETFIIDIIHistory() {
+  const r = await fetch(JINA_BASE + ET_FII_URL, {
+    signal: AbortSignal.timeout(20000),
+    headers: { "X-Return-Format": "text", "Accept": "text/plain" }
+  });
+  if (!r.ok) throw new Error("ET HTTP " + r.status);
+  return parseETFIIText(parseJinaText(await r.text()));
+}
+
+function fiiWeekStart(ref) {
+  const d = new Date(ref.getFullYear(), ref.getMonth(), ref.getDate());
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d;
+}
+
+function parseNseFIIRows(data) {
+  const byDate = new Map();
+  if (!Array.isArray(data)) return [];
+  for (const item of data) {
+    const dateObj = parseFIIDate(item.date || item.trading_date);
+    if (!dateObj) continue;
+    const key = fiiDateLabel(dateObj);
+    if (!byDate.has(key)) byDate.set(key, { date: key, dateObj, fiiBuy:0, fiiSell:0, diiBuy:0, diiSell:0 });
+    const rec = byDate.get(key);
+    const cat = String(item.category || "").toUpperCase();
+    const buy = Math.abs(fiiNum(item.buyValue)), sell = Math.abs(fiiNum(item.sellValue));
+    if (cat.includes("FII") || cat.includes("FPI")) { rec.fiiBuy += buy; rec.fiiSell += sell; }
+    else if (cat.includes("DII")) { rec.diiBuy += buy; rec.diiSell += sell; }
+  }
+  return [...byDate.values()].filter(r => r.fiiBuy || r.fiiSell || r.diiBuy || r.diiSell);
+}
+
+async function loadFIIDII() {
+  let nseRows = [], etRows = [];
+  const results = await Promise.allSettled([nseAPI("/api/fiidiiTradeReact"), fetchETFIIDIIHistory()]);
+  if (results[0].status === "fulfilled") nseRows = parseNseFIIRows(results[0].value);
+  if (results[1].status === "fulfilled") etRows = results[1].value;
+
+  const merged = new Map();
+  for (const r of etRows) merged.set(r.date, r);
+  for (const r of nseRows) merged.set(r.date, r);
+  const rows = [...merged.values()].sort((a, b) => b.dateObj - a.dateObj);
+  if (!rows.length) return;
+
+  const now = new Date();
+  const thisWeekStart = fiiWeekStart(now);
+  const nextWeekStart = new Date(thisWeekStart); nextWeekStart.setDate(nextWeekStart.getDate() + 7);
+  const prevWeekStart = new Date(thisWeekStart); prevWeekStart.setDate(prevWeekStart.getDate() - 7);
+
+  const dayRows  = rows.slice(0, 1);
+  const weekRows = rows.filter(r => r.dateObj >= thisWeekStart && r.dateObj < nextWeekStart);
+  const prevRows = rows.filter(r => r.dateObj >= prevWeekStart && r.dateObj < thisWeekStart);
+
+  renderFIITable("fiiBodyToday",    dayRows);
+  renderFIITable("fiiBodyWeek",     weekRows, "No sessions this week yet");
+  renderFIITable("fiiBodyPrevWeek", prevRows, "No data for the previous week");
+  updateFIISummary("Today",    dayRows);
+  updateFIISummary("Week",     weekRows);
+  updateFIISummary("PrevWeek", prevRows);
+}
+
+loadFIIDII();
+</script>
+</body>
+</html>

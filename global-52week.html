@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Global Markets, Crypto & 52W Tracker – Market Dashboard</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="./shared.css">
+<style>
+.week52-table { width: 100%; border-collapse: collapse; font-size: 0.76rem; }
+.week52-table th {
+  text-align: left; color: var(--muted); font-weight: 600; font-size: 0.68rem;
+  letter-spacing: 0.08em; text-transform: uppercase; padding: 0 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+.week52-table td { padding: 6px 4px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+.week52-table tr:last-child td { border-bottom: none; }
+.w52-bar-cell { width: 100px; }
+.w52-track { height: 6px; background: var(--border); border-radius: 3px; position: relative; overflow: visible; }
+.w52-fill { height: 100%; background: linear-gradient(90deg, #ef4444, #22c55e); border-radius: 3px; }
+.w52-dot {
+  position: absolute; top: 50%; transform: translate(-50%, -50%);
+  width: 8px; height: 8px; border-radius: 50%; background: #fff; border: 2px solid var(--accent);
+}
+</style>
+</head>
+<body>
+<nav class="dash-nav" id="dashNav"></nav>
+
+<!-- ── MARKETS & SENTIMENT: GLOBAL + COMMODITIES, FOREX & CRYPTO ── -->
+<div class="section-label" style="margin-top:4px">Markets &amp; Sentiment</div>
+<div class="grid-2">
+  <div class="panel">
+    <h3>Global Markets</h3>
+    <div class="panel-note">Yahoo delayed · auto-updates 09:00–15:50 IST only</div>
+    <div id="global"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+  </div>
+
+  <div class="panel">
+    <h3>Commodities, Forex &amp; Crypto</h3>
+    <div class="panel-note">Yahoo delayed · includes BTC, ETH, SOL (24/7)</div>
+    <div id="commodities"><div class="skeleton"></div><div class="skeleton"></div><div class="skeleton"></div></div>
+  </div>
+</div>
+
+<!-- ── 52-WEEK HIGH/LOW ── -->
+<div class="section-label">Nifty 50 — 52 Week Positioning</div>
+<div class="panel">
+  <h3>52 Week High / Low Tracker</h3>
+  <div style="overflow-x:auto">
+    <table class="week52-table">
+      <thead>
+        <tr>
+          <th>Stock</th>
+          <th>Current</th>
+          <th>52W Low</th>
+          <th style="width:110px">Range Position</th>
+          <th>52W High</th>
+          <th>From High</th>
+          <th>From Low</th>
+        </tr>
+      </thead>
+      <tbody id="week52Body">
+        <tr><td colspan="7" style="color:var(--muted);padding:16px;text-align:center">Loading 52-week data...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script src="./shared.js"></script>
+<script>
+renderNav("global-52week.html");
+
+async function loadGlobal() {
+  const markets = [
+    { name: "Dow Jones",  yahoo: "^DJI" },
+    { name: "Nasdaq",     yahoo: "^IXIC" },
+    { name: "S&P 500",    yahoo: "^GSPC" },
+    { name: "FTSE 100",   yahoo: "^FTSE" },
+    { name: "Nikkei 225", yahoo: "^N225" },
+    { name: "DAX",        yahoo: "^GDAXI" },
+    { name: "Hang Seng",  yahoo: "^HSI" },
+    { name: "GIFT Nifty (proxy)", yahoo: "^NSEI" },
+  ];
+  const results = await Promise.all(markets.map(async m => ({ ...m, q: await yahooQuote(m.yahoo) })));
+  let html = "";
+  for (const m of results) {
+    if (!m.q || !(m.q.price > 0)) {
+      html += `<div class="data-row"><span class="label">${m.name}</span><span class="val" style="color:var(--muted)">—</span></div>`;
+      continue;
+    }
+    const ch = m.q.price - m.q.prevClose;
+    const pct = m.q.prevClose > 0 ? (ch / m.q.prevClose * 100).toFixed(2) : "0.00";
+    const color = ch >= 0 ? "#22c55e" : "#ef4444";
+    html += `<div class="data-row"><span class="label">${m.name}</span><span class="val" style="color:${color}">${m.q.price.toFixed(2)} <small>(${pct}%)</small></span></div>`;
+  }
+  document.getElementById("global").innerHTML = html || "<div style='color:var(--muted)'>Unavailable</div>";
+}
+
+async function loadCommodities() {
+  const commodMap = [
+    { name: "WTI Crude",   yahoo: "CL=F" },
+    { name: "Brent Crude", yahoo: "BZ=F" },
+    { name: "Gold (oz)",   yahoo: "GC=F" },
+    { name: "Silver (oz)", yahoo: "SI=F" },
+    { name: "USD/INR",     yahoo: "USDINR=X", fx: true },
+    { name: "EUR/INR",     yahoo: "EURINR=X", fx: true },
+    { name: "Bitcoin (BTC)", yahoo: "BTC-USD", crypto: true },
+    { name: "Ethereum (ETH)", yahoo: "ETH-USD", crypto: true },
+    { name: "Solana (SOL)", yahoo: "SOL-USD", crypto: true },
+  ];
+  const results = await Promise.all(commodMap.map(async c => ({ ...c, q: await yahooQuote(c.yahoo) })));
+  let html = "";
+  for (const c of results) {
+    if (!c.q || !(c.q.price > 0)) {
+      html += `<div class="data-row"><span class="label">${c.name}</span><span class="val" style="color:var(--muted)">—</span></div>`;
+      continue;
+    }
+    const ch = c.q.price - c.q.prevClose;
+    const pct = c.q.prevClose > 0 ? (ch / c.q.prevClose * 100).toFixed(2) : "0.00";
+    const color = c.fx ? "var(--text)" : (ch >= 0 ? "#22c55e" : "#ef4444");
+    const show = c.fx ? "₹" + c.q.price.toFixed(2) : (c.crypto ? "$" + c.q.price.toLocaleString("en-US", { maximumFractionDigits: 2 }) : c.q.price.toFixed(2));
+    html += `<div class="data-row"><span class="label">${c.name}</span><span class="val" style="color:${color}">${show} <small>(${pct}%)</small></span></div>`;
+  }
+  document.getElementById("commodities").innerHTML = html || "<div style='color:var(--muted)'>Unavailable</div>";
+}
+
+async function load52Week() {
+  try {
+    const stocks = await getNifty50Stocks();
+    const rows = stocks.map(s => {
+      const current = parseFloat(s.lastPrice);
+      const high52  = parseFloat(s.yearHigh);
+      const low52   = parseFloat(s.yearLow);
+      if (!(current > 0 && high52 > 0 && low52 > 0)) return "";
+      const range = high52 - low52;
+      const pos = range > 0 ? Math.min(100, Math.max(0, (current - low52) / range * 100)).toFixed(0) : 50;
+      const fromHigh = ((current - high52) / high52 * 100).toFixed(1);
+      const fromLow  = ((current - low52)  / low52  * 100).toFixed(1);
+      return `<tr>
+        <td style="font-weight:600;color:var(--text)">${escHtml(s.symbol)}</td>
+        <td style="color:var(--text)">₹${current.toFixed(1)}</td>
+        <td style="color:var(--red)">₹${low52.toFixed(1)}</td>
+        <td class="w52-bar-cell">
+          <div class="w52-track"><div class="w52-fill" style="width:100%"></div>
+          <div class="w52-dot" style="left:${pos}%"></div></div>
+        </td>
+        <td style="color:var(--green)">₹${high52.toFixed(1)}</td>
+        <td style="color:${parseFloat(fromHigh)<-20?"#ef4444":"#f59e0b"}">${fromHigh}%</td>
+        <td style="color:${parseFloat(fromLow)>20?"#22c55e":"#94a3b8"}">${parseFloat(fromLow)>0?"+":""}${fromLow}%</td>
+      </tr>`;
+    }).filter(Boolean).join("");
+    document.getElementById("week52Body").innerHTML = rows || `<tr><td colspan="7" style="color:var(--muted);padding:16px;text-align:center">No data</td></tr>`;
+  } catch {
+    document.getElementById("week52Body").innerHTML = `<tr><td colspan="7" style="color:var(--muted);padding:16px;text-align:center">52-week data unavailable — NSE feed could not be reached</td></tr>`;
+  }
+}
+
+loadGlobal();
+loadCommodities();
+load52Week();
+setInterval(() => {
+  if (!document.hidden) {
+    loadCommodities();
+    if (getMarketSession().isTradingDay) {
+      loadGlobal();
+      load52Week();
+    }
+  }
+}, 180000);
+</script>
+</body>
+</html>

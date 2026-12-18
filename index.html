@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <!--
   NSE Market Dashboard — Base Index (with navigation to split modules)
+  Script order matters: shared.js -> dashboard-core.js -> signal-engine.js
 -->
 <html lang="en">
 <head>
@@ -489,15 +490,17 @@
   <div style="position:relative;height:420px;margin-top:10px"><canvas id="niftyChart"></canvas></div>
 </div>
 
+<!-- Script order matters: shared -> core -> engine -->
 <script src="./shared.js"></script>
 <script src="./dashboard-core.js"></script>
+<script src="./signal-engine.js"></script>
 <script>
 renderNav("index.html");
 flushStaleIntradaySignals(resetSignalUI);
 setInterval(() => flushStaleIntradaySignals(resetSignalUI), 15000);
 updateClock();
 setInterval(updateClock, 1000);
-loadBaseDashboard();
+// loadBaseDashboard() is now driven by signal-engine.js (every 15s) — not called here.
 loadNiftyChart("1d");
 </script>
 </body>

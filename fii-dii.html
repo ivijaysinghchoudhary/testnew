@@ -36,6 +36,8 @@
 }
 .fiidii-card .fc-label { font-size: 0.65rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 4px; }
 .fiidii-card .fc-val { font-size: 1.05rem; font-weight: 700; }
+.fii-refresh-btn { background: var(--surface2); border: 1px solid var(--border2); color: var(--muted2); padding: 2px 9px; border-radius: 5px; font-size: 0.68rem; font-weight: 600; cursor: pointer; font-family: inherit; }
+.fii-refresh-btn:hover { border-color: var(--accent); color: var(--accent); }
 </style>
 </head>
 <body>
@@ -96,6 +98,10 @@
     ₹ in Crores &nbsp;|&nbsp; Latest: <a href="https://www.nseindia.com/reports/fii-dii" target="_blank" style="color:var(--accent)">NSE India</a>
     &nbsp;·&nbsp; History: <a href="https://economictimes.indiatimes.com/markets/fii-dii-activity/cash-provisional" target="_blank" style="color:var(--accent)">ET Markets</a>
     (provisional equity cash figures)
+  </div>
+  <div style="margin-top:6px;font-size:0.68rem;color:var(--muted);display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+    <span id="fiiCacheNote">—</span>
+    <button class="fii-refresh-btn" onclick="loadFIIDII(true)">↻ Refresh now</button>
   </div>
 </div>
 
@@ -240,33 +246,118 @@ function parseNseFIIRows(data) {
   return [...byDate.values()].filter(r => r.fiiBuy || r.fiiSell || r.diiBuy || r.diiSell);
 }
 
-async function loadFIIDII() {
-  let nseRows = [], etRows = [];
-  const results = await Promise.allSettled([nseAPI("/api/fiidiiTradeReact"), fetchETFIIDIIHistory()]);
-  if (results[0].status === "fulfilled") nseRows = parseNseFIIRows(results[0].value);
-  if (results[1].status === "fulfilled") etRows = results[1].value;
+/* ───────────── LOCAL CACHE ─────────────
+   FII/DII figures are published once per trading day (evening) and past days don't change,
+   so we keep the rows in localStorage and only hit the network when a newer day should exist. */
+const FII_CACHE_KEY = "marketDashboard.fiidiiCache.v1";
+const FII_KEEP_DAYS = 90;
+const FII_PUBLISH_MINS = 19 * 60;          // data is normally out by ~7 PM IST
+const FII_RETRY_MS = 20 * 60 * 1000;       // if today's row isn't out yet, retry at most every 20 min
+const FII_BACKFILL_MS = 6 * 3600 * 1000;   // thin history -> try to backfill at most every 6 h
+const FII_MIN_HISTORY = 8;
 
-  const merged = new Map();
-  for (const r of etRows) merged.set(r.date, r);
-  for (const r of nseRows) merged.set(r.date, r);
-  const rows = [...merged.values()].sort((a, b) => b.dateObj - a.dateObj);
-  if (!rows.length) return;
+function fiiKey(d) { return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`; }
 
-  const now = new Date();
-  const thisWeekStart = fiiWeekStart(now);
+function fiiISTNow() {
+  const p = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", year:"numeric", month:"2-digit", day:"2-digit", hour:"2-digit", minute:"2-digit", hourCycle:"h23" }).formatToParts(new Date());
+  const g = t => p.find(x => x.type === t).value;
+  return { y: +g("year"), m: +g("month"), d: +g("day"), mins: +g("hour") * 60 + +g("minute") };
+}
+function fiiIsTradingDay(d) {
+  try { if (typeof isTradingDayDate === "function") return !!isTradingDayDate(d); } catch {}
+  return d.getDay() !== 0 && d.getDay() !== 6;
+}
+// Latest trading day whose FII/DII figures should already be published.
+function fiiExpectedLatestKey() {
+  const t = fiiISTNow();
+  const d = new Date(t.y, t.m - 1, t.d);
+  if (!(fiiIsTradingDay(d) && t.mins >= FII_PUBLISH_MINS)) {
+    do { d.setDate(d.getDate() - 1); } while (!fiiIsTradingDay(d));
+  }
+  return fiiKey(d);
+}
+function fiiLoadCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(FII_CACHE_KEY) || "null");
+    if (c && Array.isArray(c.rows)) {
+      return { rows: c.rows.map(r => ({ ...r, dateObj: new Date(r.t) })), lastAttempt: c.lastAttempt || 0, fetchedAt: c.fetchedAt || 0 };
+    }
+  } catch {}
+  return { rows: [], lastAttempt: 0, fetchedAt: 0 };
+}
+function fiiSaveCache(rows, meta) {
+  const cutoff = Date.now() - FII_KEEP_DAYS * 86400000;
+  const keep = rows.filter(r => r.dateObj.getTime() >= cutoff)
+    .map(r => ({ date: r.date, t: r.dateObj.getTime(), fiiBuy: r.fiiBuy, fiiSell: r.fiiSell, diiBuy: r.diiBuy, diiSell: r.diiSell }));
+  try { localStorage.setItem(FII_CACHE_KEY, JSON.stringify({ rows: keep, lastAttempt: meta.lastAttempt, fetchedAt: meta.fetchedAt })); } catch {}
+}
+function fiiNeedsFetch(cache, force) {
+  if (force) return true;
+  const since = Date.now() - cache.lastAttempt;
+  if (!cache.rows.length) return since > 2 * 60 * 1000;                       // nothing cached yet
+  const have = fiiKey(new Date(Math.max(...cache.rows.map(r => r.dateObj.getTime()))));
+  if (have < fiiExpectedLatestKey()) return since > FII_RETRY_MS;             // a newer day should be out
+  if (cache.rows.length < FII_MIN_HISTORY) return since > FII_BACKFILL_MS;    // up to date but thin history
+  return false;                                                               // fully up to date -> no network
+}
+function fiiSetNote(msg) { const el = document.getElementById("fiiCacheNote"); if (el) el.textContent = msg; }
+function fiiRenderAll(rows) {
+  rows = rows.slice().sort((a, b) => b.dateObj - a.dateObj);
+  const thisWeekStart = fiiWeekStart(new Date());
   const nextWeekStart = new Date(thisWeekStart); nextWeekStart.setDate(nextWeekStart.getDate() + 7);
   const prevWeekStart = new Date(thisWeekStart); prevWeekStart.setDate(prevWeekStart.getDate() - 7);
-
   const dayRows  = rows.slice(0, 1);
   const weekRows = rows.filter(r => r.dateObj >= thisWeekStart && r.dateObj < nextWeekStart);
   const prevRows = rows.filter(r => r.dateObj >= prevWeekStart && r.dateObj < thisWeekStart);
-
   renderFIITable("fiiBodyToday",    dayRows);
   renderFIITable("fiiBodyWeek",     weekRows, "No sessions this week yet");
   renderFIITable("fiiBodyPrevWeek", prevRows, "No data for the previous week");
   updateFIISummary("Today",    dayRows);
   updateFIISummary("Week",     weekRows);
   updateFIISummary("PrevWeek", prevRows);
+}
+
+let fiiLoading = false;
+async function loadFIIDII(force = false) {
+  if (fiiLoading) return;
+  const cache = fiiLoadCache();
+  if (cache.rows.length) fiiRenderAll(cache.rows);          // instant paint from cache
+
+  if (!fiiNeedsFetch(cache, force)) {
+    const latest = cache.rows.length ? fiiDateLabel(new Date(Math.max(...cache.rows.map(r => r.dateObj.getTime())))) : "—";
+    fiiSetNote(`Up to date · latest session ${latest} · loaded from local cache (no network)`);
+    return;
+  }
+
+  fiiLoading = true;
+  fiiSetNote("Updating from NSE / ET Markets…");
+  const attemptAt = Date.now();
+  try {
+    let nseRows = [], etRows = [];
+    const results = await Promise.allSettled([nseAPI("/api/fiidiiTradeReact"), fetchETFIIDIIHistory()]);
+    if (results[0].status === "fulfilled") nseRows = parseNseFIIRows(results[0].value);
+    if (results[1].status === "fulfilled") etRows = results[1].value;
+
+    if (!nseRows.length && !etRows.length) {
+      fiiSaveCache(cache.rows, { lastAttempt: attemptAt, fetchedAt: cache.fetchedAt });
+      fiiSetNote(cache.rows.length ? "Couldn't refresh (sources unreachable) — showing cached data" : "Couldn't load FII/DII data — sources unreachable. Try ↻ Refresh now.");
+      return;
+    }
+    const merged = new Map();
+    for (const r of cache.rows) merged.set(r.date, r);       // cached history
+    for (const r of etRows) merged.set(r.date, r);           // ET history
+    for (const r of nseRows) merged.set(r.date, r);          // NSE is freshest -> wins
+    const rows = [...merged.values()];
+    fiiSaveCache(rows, { lastAttempt: attemptAt, fetchedAt: attemptAt });
+    fiiRenderAll(rows);
+    const latest = fiiDateLabel(new Date(Math.max(...rows.map(r => r.dateObj.getTime()))));
+    const behind = fiiKey(new Date(Math.max(...rows.map(r => r.dateObj.getTime())))) < fiiExpectedLatestKey();
+    fiiSetNote(`Updated ${new Date().toLocaleTimeString("en-IN")} · latest session ${latest}` + (behind ? " · newer day not published yet, will retry later" : ""));
+  } catch (e) {
+    console.warn("[fii-dii] refresh failed:", e);
+    fiiSaveCache(cache.rows, { lastAttempt: attemptAt, fetchedAt: cache.fetchedAt });
+    fiiSetNote("Refresh failed — showing cached data");
+  } finally { fiiLoading = false; }
 }
 
 loadFIIDII();

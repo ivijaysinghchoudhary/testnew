@@ -5,7 +5,7 @@
 "use strict";
 
 const CFG = Object.assign({
-  worker: "https://choudhary-dashboard.ivijaysinghchoudhary.workers.dev",
+  worker: "https://nse-proxy.ivijaysinghchoudhary.workers.dev",   // proxy forwards NSE paths under /nse/
   pcrEndpoint: null,          // set e.g. "https://.../pcr" if your Worker uses a different path
   vixAvoid: 20,               // stand aside when India VIX >= this
   vixPctAvoid: 92,            // ...or 1y percentile >= this
@@ -116,7 +116,11 @@ async function fetchJson(url, ms = 7000) {
 async function fetchPCR() {
   const W = CFG.worker.replace(/\/$/, "");
   let remembered = null; try { remembered = localStorage.getItem("dash.pcrEndpoint"); } catch {}
-  const list = [CFG.pcrEndpoint, remembered, `${W}/pcr`, `${W}/api/pcr`, `${W}/option-chain?symbol=NIFTY`, `${W}/api/option-chain-indices?symbol=NIFTY`].filter(Boolean);
+  let v3 = null; try { v3 = `${W}/nse/api/option-chain-v3?type=Indices&symbol=NIFTY&expiry=${getTargetExpiry().apiDate}`; } catch {}
+  const list = [CFG.pcrEndpoint, remembered,
+    `${W}/nse/api/option-chain-indices?symbol=NIFTY`,   // classic NSE option chain via your proxy
+    v3,                                                 // newer NSE endpoint (needs expiry)
+    `${W}/pcr`].filter(Boolean);
   const tried = [...new Set(list)];
   for (const url of tried) {
     try {

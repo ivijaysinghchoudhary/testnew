@@ -439,6 +439,22 @@
     </div>
   </div>
 
+  <details style="margin:0;padding:10px 16px;border-top:1px solid var(--border);font-size:0.74rem;line-height:1.65;color:var(--muted2)">
+    <summary style="cursor:pointer;font-weight:700;color:var(--accent);letter-spacing:0.04em">ℹ️ How to read these signals</summary>
+    <div style="margin-top:8px;display:grid;gap:8px">
+      <div><b style="color:var(--text)">Score</b> — adds up five checks: Momentum (±2), Trend (±2), Gap (±1), Breadth (±2) and SMR (±1), so the range is about −8 to +8. <b>Positive = bullish (CE), negative = bearish (PE).</b> A setup only appears when the score reaches <b id="g-minScore">±3</b> or more; anything weaker is "NO TRADE — sideways". Hover a coloured pill to see exactly how that factor scored.</div>
+      <div><b style="color:var(--text)">Grade (0–10)</b> — conviction in the setup. A ≥ 8.5 · B 7–8.4 · C 5.5–6.9 · D below 5.5. It starts from the score, then loses points for elevated volatility, the first hour of trading, or little room before the next key level, and gains for trend confirmation. <b>Only A and B setups are logged</b>; C/D show "wait / paper only".</div>
+      <div><b style="color:var(--text)">Confidence badge</b> — HIGH = A, MEDIUM = B, LOW = C or D.</div>
+      <div><b style="color:var(--text)">Market regime</b> — based on India VIX. Normal → full size; Elevated (VIX ≥ 16) → half size; High volatility (VIX ≥ <span id="g-vix">20</span> or its 1-year percentile is ≥ <span id="g-vixpct">92</span>) → <b>stand aside</b>.</div>
+      <div><b style="color:var(--text)">Key levels (R / S)</b> — nearest resistance and support from yesterday's high/low/close, the 5-day range and today's high/low. If price is within <span id="g-near">0.15%</span> of a level in your trade direction, the entry is blocked until it breaks or pulls back.</div>
+      <div><b style="color:var(--text)">Entry, SL, targets</b> — <b>estimates</b> from an options-pricing model using India VIX, not live option quotes. SL = <span id="g-sl">30%</span> of the premium. Targets are the premium if Nifty moves 0.3× / 0.6× / 1.0× of its expected daily range. Enter your real fill and the plan stays locked.</div>
+      <div><b style="color:var(--text)">Entry window &amp; cooldown</b> — a setup can be confirmed for <span id="g-entryValid">15 min</span>; a new setup in the same direction needs <span id="g-gap">45 min</span>.</div>
+      <div><b style="color:var(--text)">Setup status</b> — HOLD: signal still agrees. CAUTION: conviction has dropped. EXIT: estimated premium hit the stop zone or a strong opposite signal appeared. "T1 reached" means consider booking profit.</div>
+      <div><b style="color:var(--text)">SMR / PCR</b> — put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1). Skipped when PCR data is unavailable.</div>
+      <div style="color:var(--muted)">Decision-support only, not financial advice. Scoring rules are untested; verify against your own fills before relying on them.</div>
+    </div>
+  </details>
+
   <div style="padding:10px 16px 4px;font-size:0.68rem;font-weight:700;color:var(--muted);letter-spacing:0.08em;text-transform:uppercase;border-top:1px solid var(--border)">Today's Signal Log</div>
   <div class="signal-log" id="sigLog"><div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals yet today</div></div>
 </div>

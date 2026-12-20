@@ -32,7 +32,10 @@
 
 <div class="section-label" style="margin-top:4px">Nifty 50 — 52 Week Positioning</div>
 <div class="panel">
-  <h3>52 Week High / Low Tracker</h3>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:10px;margin-bottom:12px">
+    <h3 style="border-bottom:none;padding-bottom:0;margin-bottom:0">52 Week High / Low Tracker</h3>
+    <input id="w52Search" type="text" placeholder="Filter symbol..." oninput="render52W()" style="background:var(--surface2);border:1px solid var(--border2);color:var(--text);padding:4px 10px;border-radius:6px;font-size:0.74rem;width:150px">
+  </div>
   <div style="overflow-x:auto">
     <table class="week52-table">
       <thead>
@@ -72,7 +75,9 @@ function render52W() {
   const ind = document.getElementById("sort-" + sortCol);
   if (ind) ind.textContent = sortAsc ? "▲" : "▼";
 
-  const sorted = [...week52Data].sort((a, b) => {
+  const q = (document.getElementById("w52Search")?.value || "").trim().toUpperCase();
+  const filtered = q ? week52Data.filter(s => s.symbol.toUpperCase().includes(q)) : week52Data;
+  const sorted = [...filtered].sort((a, b) => {
     const va = a[sortCol], vb = b[sortCol];
     const cmp = typeof va === "string" ? va.localeCompare(vb) : va - vb;
     return sortAsc ? cmp : -cmp;

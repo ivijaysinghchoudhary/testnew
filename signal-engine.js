@@ -244,10 +244,10 @@ function buildLevels(spot, intra, daily, today) {
 }
 function analyse(c) {
   const parts = []; let score = 0;
-  const add = (label, val, txt) => { score += val; parts.push({ t: `${label} ${txt}`, cls: val > 0 ? "pos" : val < 0 ? "neg" : "neu" }); };
+  const add = (label, val, txt, tip) => { score += val; parts.push({ t: `${label} ${txt}`, tip: `${tip} Contributes ${val > 0 ? "+" : ""}${val} to the score.`, cls: val > 0 ? "pos" : val < 0 ? "neg" : "neu" }); };
   const sgn = (x, d = 2) => (x >= 0 ? "+" : "") + x.toFixed(d);
   const chg = (c.spot - c.prev) / c.prev * 100;
-  add("Mom", chg >= 0.6 ? 2 : chg >= 0.25 ? 1 : chg <= -0.6 ? -2 : chg <= -0.25 ? -1 : 0, sgn(chg) + "%");
+  add("Mom", chg >= 0.6 ? 2 : chg >= 0.25 ? 1 : chg <= -0.6 ? -2 : chg <= -0.25 ? -1 : 0, sgn(chg) + "%", "Momentum: Nifty change vs previous close. ≥+0.6% = +2, ≥+0.25% = +1, mirror for falls.");
 
   let vwap = null, gapPct = null, trendTxt = "n/a";
   const iv = c.intra;
@@ -260,21 +260,21 @@ function analyse(c) {
     const slope = back ? (iv.c[k] - back) / back * 100 : 0;
     const tv = (vd > 0.08 ? 1 : vd < -0.08 ? -1 : 0) + (slope > 0.1 ? 1 : slope < -0.1 ? -1 : 0);
     trendTxt = (vd >= 0 ? "Above" : "Below") + " VWAP " + sgn(vd) + "%";
-    add("Trend", tv, trendTxt);
+    add("Trend", tv, trendTxt, "Trend: price vs session average (VWAP proxy) ±1, plus the last ~30 min direction ±1.");
     const o0 = iv.o.find(x => x != null);
     if (o0) {
       gapPct = (o0 - c.prev) / c.prev * 100;
       let gv = 0;
       if (gapPct > 0.3) gv = c.spot > o0 ? 1 : -1; else if (gapPct < -0.3) gv = c.spot < o0 ? -1 : 1;
-      add("Gap", gv, sgn(gapPct) + "%");
+      add("Gap", gv, sgn(gapPct) + "%", "Opening gap vs previous close (counts only if > ±0.3%). +1 if price is holding the gap, −1 if it is filling it (reversed for gap-downs).");
     }
   }
   if (c.adv != null) {
     const tot = c.adv + c.dec + c.unch || 1, b = c.adv / tot * 100;
-    add("Breadth", b >= 75 ? 2 : b >= 65 ? 1 : b <= 25 ? -2 : b <= 35 ? -1 : 0, Math.round(b) + "%");
+    add("Breadth", b >= 75 ? 2 : b >= 65 ? 1 : b <= 25 ? -2 : b <= 35 ? -1 : 0, Math.round(b) + "%", "Breadth: % of Nifty 100 stocks advancing. ≥75% = +2, ≥65% = +1, ≤35% = −1, ≤25% = −2.");
   }
   const smr = smrOf(c.pcr);
-  if (smr != null) add("SMR", smr > 60 ? 1 : smr < 20 ? -1 : 0, smr.toFixed(0));
+  if (smr != null) add("SMR", smr > 60 ? 1 : smr < 20 ? -1 : 0, smr.toFixed(0), "SMR: put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1).");
   return { score, parts, chg, vwap, gapPct, trendTxt, smr };
 }
 function gradeOf(score, dir, ctx) {
@@ -315,7 +315,7 @@ function renderSignal(v) {
   const card = $("sigCard"); if (card) card.className = "signal-card " + v.cls;
   const dir = $("sigDirection"); if (dir) { dir.textContent = v.headline; dir.style.color = v.color || ""; }
   setText("sigSubtitle", v.subtitle);
-  const cb = $("sigConfBadge"); if (cb) { cb.className = "sig-confidence " + (v.letter === "A" ? "conf-high" : v.letter === "B" ? "conf-medium" : "conf-low"); cb.textContent = "● " + (v.letter ? ({ A: "HIGH", B: "MEDIUM", C: "LOW", D: "LOW" }[v.letter]) : "—"); }
+  const cb = $("sigConfBadge"); if (cb) { cb.className = "sig-confidence " + (v.letter === "A" ? "conf-high" : v.letter === "B" ? "conf-medium" : "conf-low"); cb.title = "Confidence follows the grade: HIGH = A, MEDIUM = B, LOW = C or D."; cb.textContent = "● " + (v.letter ? ({ A: "HIGH", B: "MEDIUM", C: "LOW", D: "LOW" }[v.letter]) : "—"); }
   const wb = $("sigWaitBanner"); if (wb) { wb.style.display = v.banner ? "block" : "none"; wb.textContent = v.banner || ""; }
   const sm = $("setupMonitor"); if (sm) { sm.style.display = v.monitor ? "block" : "none"; sm.innerHTML = v.monitor || ""; }
 
@@ -325,8 +325,8 @@ function renderSignal(v) {
   const pn = $("probNum"); if (pn) pn.style.color = col;
   const arc = $("probArc"); if (arc) { arc.style.strokeDashoffset = 176 * (1 - (g || 0) / 10); arc.setAttribute("stroke", col); }
   const pb = $("probBar"); if (pb) { pb.style.width = ((g || 0) * 10) + "%"; pb.style.background = col; }
-  const pl = $("probLabel"); if (pl) { pl.textContent = g == null ? "Grading setup..." : `Grade ${v.letter} · ${g.toFixed(1)}/10`; pl.style.color = col; }
-  setHTML("probBreakdown", (v.parts || []).map(p => `<span class="prob-pill ${p.cls}">${esc(p.t)}</span>`).join(""));
+  const pl = $("probLabel"); if (pl) { pl.textContent = g == null ? "Grading setup..." : `Grade ${v.letter} · ${g.toFixed(1)}/10`; pl.style.color = col; pl.title = "Grade: 3.5 + 0.9 × |score|, adjusted for volatility, time of day, room to the next level and trend confirmation. A ≥ 8.5, B 7–8.4, C 5.5–6.9, D < 5.5. Only A/B setups are logged."; }
+  setHTML("probBreakdown", (v.parts || []).map(p => `<span class="prob-pill ${p.cls}" title="${esc(p.tip || "")}" style="cursor:help">${esc(p.t)}</span>`).join(""));
 
   const s = v.setup;
   setText("sigStrike", s ? `${s.strike} ${s.type} · ${s.expiry}` : "—");
@@ -505,7 +505,7 @@ async function tick() {
     const live = sess.active || CFG.forceSignals;
     let view;
     if (!dir) {
-      view = { cls: "sideways", headline: "⚖️ NO TRADE — sideways", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} (needs ±${CFG.minScore})`, letter: "D", grade: null, parts: a.parts, reason: "Signals disagree or are too weak. " + dataNote };
+      view = { cls: "sideways", headline: "⚖️ NO TRADE — sideways", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} — too weak, a setup needs ±${CFG.minScore} or more (+ = bullish, − = bearish)`, letter: "D", grade: null, parts: a.parts, reason: "Signals disagree or are too weak. " + dataNote };
     } else {
       const sgn = dir === "CE" ? 1 : -1;
       const blockLv = dir === "CE" ? levels.res : levels.sup;
@@ -516,7 +516,7 @@ async function tick() {
       const confirm = (a.chg * sgn > 0.25) && (a.vwap != null && (spot - a.vwap) * sgn > 0);
       const gr = gradeOf(a.score, dir, { regime, vixPct, sess, targetRoom: room, confirm });
       const reason = `${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc} ${dataNote}`.trim();
-      view = { cls: dir === "CE" ? "bullish" : "bearish", headline: dir === "CE" ? "🟢 BUY CE (CALL)" : "🔴 BUY PE (PUT)", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} · ${regime.label}`, letter: gr.letter, grade: gr.g, parts: a.parts, reason };
+      view = { cls: dir === "CE" ? "bullish" : "bearish", headline: dir === "CE" ? "🟢 BUY CE (CALL)" : "🔴 BUY PE (PUT)", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} (trigger at ±${CFG.minScore}) · Volatility: ${regime.label}`, letter: gr.letter, grade: gr.g, parts: a.parts, reason };
       if (regime.avoid) { view.cls = "danger"; view.headline = "⛔ STAND ASIDE"; view.banner = regime.desc; }
       else if (blocked) { view.cls = "wait"; view.banner = `Near ${dir === "CE" ? "resistance" : "support"} ${blockLv.label} ${Math.round(blockLv.p)} (${blockedDist.toFixed(2)}% away) — entry blocked, wait for a break or pullback.`; }
       else if (!live) { view.cls = "wait"; view.banner = sess.trading ? "Outside signal window (09:30–15:00 IST) — analysis only." : "Market closed — analysis from last session. Add ?force=1 to the URL to test live signal generation."; }
@@ -556,10 +556,17 @@ async function tick() {
   } finally { busy = false; }
 }
 
+// ───────── "How to read" guide: numbers come from live settings so the text never goes stale ─────────
+function renderGuide() {
+  const v = { "g-minScore": "±" + CFG.minScore, "g-entryValid": CFG.entryValidMin + " min", "g-gap": CFG.setupGapMin + " min",
+    "g-sl": Math.round(CFG.slPct * 100) + "%", "g-vix": CFG.vixAvoid, "g-vixpct": CFG.vixPctAvoid + "th", "g-near": CFG.nearLevelPct + "%" };
+  Object.keys(v).forEach(id => setText(id, v[id]));
+}
+
 // ───────── Scheduler ─────────
 let nextIn = 0, lastPcrAt = 0;
 function boot() {
-  renderTlog(); renderSigLog(); renderPcr();
+  renderTlog(); renderSigLog(); renderPcr(); renderGuide();
   setWorker(false, "Worker: checking...");
   const loop = async () => {
     if (nextIn <= 0) {

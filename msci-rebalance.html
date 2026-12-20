@@ -3,79 +3,112 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>MSCI Rebalance – Market Dashboard</title>
+<title>Index Rebalances – Market Dashboard</title>
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="./shared.css">
 <style>
-.msci-event {
-  margin: 12px 0 18px;
-  padding: 15px 17px;
-  border: 1px solid rgba(245,158,11,0.42);
-  border-left: 4px solid #f59e0b;
-  border-radius: 10px;
-  background: linear-gradient(110deg, rgba(245,158,11,0.09), var(--surface));
-  color: var(--text);
+/* ── badges ── */
+.rb-badge { display:inline-block; font-size:0.62rem; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; padding:3px 8px; border-radius:5px; white-space:nowrap; }
+.rb-b-confirmed { background:rgba(34,197,94,0.16); color:var(--green); border:1px solid rgba(34,197,94,0.35); }
+.rb-b-estimate  { background:rgba(245,158,11,0.16); color:#fbbf24; border:1px solid rgba(245,158,11,0.38); }
+.rb-b-scheduled { background:rgba(14,165,233,0.14); color:var(--accent2); border:1px solid rgba(14,165,233,0.35); }
+.rb-b-active    { background:var(--accent); color:#fff; }
+.rb-b-upcoming  { background:var(--surface2); color:var(--muted2); border:1px solid var(--border2); }
+.rb-b-done      { background:transparent; color:var(--muted); border:1px solid var(--border2); }
+.rb-b-tbc       { background:rgba(148,163,184,0.12); color:var(--muted2); border:1px dashed var(--border2); }
+.rb-fam { display:inline-block; font-size:0.62rem; font-weight:800; letter-spacing:0.05em; padding:3px 8px; border-radius:5px; color:#0b1220; }
+
+/* ── legend + filters ── */
+.rb-legend { display:flex; gap:14px; flex-wrap:wrap; align-items:center; font-size:0.7rem; color:var(--muted2); margin:0 0 12px; }
+.rb-legend span.item { display:flex; align-items:center; gap:6px; }
+.rb-filters { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px; }
+.rb-chip { background:var(--surface2); border:1px solid var(--border2); color:var(--muted2); padding:4px 11px; border-radius:20px; font-size:0.7rem; font-weight:600; cursor:pointer; font-family:inherit; }
+.rb-chip:hover { border-color:var(--accent); color:var(--accent); }
+.rb-chip.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+
+/* ── event card ── */
+.rb-card { border:1px solid var(--border2); border-left:4px solid var(--accent); border-radius:12px; background:linear-gradient(110deg, rgba(59,130,246,0.07), var(--surface)); padding:16px 18px; margin-bottom:16px; }
+.rb-card.confirmed { border-left-color:var(--green); }
+.rb-card.estimate  { border-left-color:#f59e0b; }
+.rb-card.scheduled { border-left-color:var(--accent2); }
+.rb-head { display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:6px; }
+.rb-title { font-size:1rem; font-weight:800; line-height:1.3; }
+.rb-badges { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.rb-summary { font-size:0.76rem; line-height:1.65; color:var(--muted2); margin:6px 0 12px; }
+.rb-preview { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding:7px 12px; border-radius:8px; background:rgba(59,130,246,0.1); border:1px solid rgba(59,130,246,0.3); font-size:0.72rem; margin-bottom:10px; }
+.rb-others { font-size:0.72rem; color:var(--muted2); margin:0 0 10px; display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.rb-others button { background:var(--surface2); border:1px solid var(--border2); color:var(--text); padding:3px 10px; border-radius:6px; font-size:0.68rem; cursor:pointer; font-family:inherit; }
+.rb-others button:hover { border-color:var(--accent); color:var(--accent); }
+
+/* timeline */
+.rb-timeline { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-bottom:12px; }
+.rb-step { background:rgba(0,0,0,0.14); border:1px solid var(--border); border-radius:8px; padding:8px 10px; font-size:0.7rem; line-height:1.5; }
+.rb-step .k { font-size:0.6rem; letter-spacing:0.08em; text-transform:uppercase; color:var(--muted); font-weight:700; }
+.rb-step .d { font-size:0.8rem; font-weight:700; margin-top:2px; }
+.rb-step .r { color:var(--muted2); }
+.rb-step.done { opacity:0.7; }
+.rb-step.next { border-color:var(--accent); box-shadow:0 0 0 1px rgba(59,130,246,0.35) inset; }
+.rb-step.today { border-color:var(--yellow); }
+
+/* sections */
+.rb-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.rb-sec { background:rgba(0,0,0,0.13); border-radius:8px; padding:9px 11px; font-size:0.73rem; line-height:1.55; min-width:0; }
+.rb-sec h4 { font-size:0.7rem; margin:0 0 6px; color:var(--text); letter-spacing:0.02em; }
+.rb-sec.add h4 .dot, .rb-sec.up h4 .dot { background:var(--green); }
+.rb-sec.del h4 .dot, .rb-sec.down h4 .dot { background:var(--red); }
+.rb-sec.neutral h4 .dot { background:var(--muted2); }
+.rb-sec h4 .dot { display:inline-block; width:7px; height:7px; border-radius:50%; margin-right:6px; }
+.rb-item { display:flex; justify-content:space-between; gap:10px; padding:3px 0; border-bottom:1px dashed var(--border); }
+.rb-item:last-child { border-bottom:none; }
+.rb-item .n { color:var(--text); }
+.rb-item .n small { color:var(--muted); display:block; font-size:0.64rem; line-height:1.4; }
+.rb-item .f { white-space:nowrap; font-weight:700; text-align:right; }
+.rb-item .f.pos { color:var(--green); } .rb-item .f.neg { color:var(--red); } .rb-item .f.neu { color:var(--muted2); }
+.rb-sec p { color:var(--muted2); margin:4px 0 0; }
+.rb-notes { margin-top:12px; font-size:0.7rem; line-height:1.65; color:var(--muted2); }
+.rb-notes ul { margin:4px 0 0 16px; padding:0; }
+.rb-notes li { margin-bottom:3px; }
+.rb-sources { margin-top:10px; font-size:0.68rem; color:var(--muted); line-height:1.8; }
+.rb-sources a { color:var(--accent2); text-decoration:none; } .rb-sources a:hover { text-decoration:underline; }
+
+/* schedule list */
+.rb-group { font-size:0.65rem; font-weight:800; letter-spacing:0.12em; text-transform:uppercase; color:var(--muted); margin:14px 0 6px; }
+.rb-row { width:100%; display:grid; grid-template-columns:150px auto 1fr auto; gap:10px; align-items:center; text-align:left; background:var(--surface2); border:1px solid var(--border); border-radius:8px; padding:9px 12px; margin-bottom:6px; color:var(--text); cursor:pointer; font-family:inherit; font-size:0.74rem; }
+.rb-row:hover { border-color:var(--accent); }
+.rb-row.sel { border-color:var(--accent); background:rgba(59,130,246,0.1); }
+.rb-row .when { color:var(--muted2); font-size:0.7rem; line-height:1.4; }
+.rb-row .ttl { font-weight:600; min-width:0; }
+.rb-row .ttl small { display:block; color:var(--muted); font-weight:400; font-size:0.66rem; }
+.rb-empty { font-size:0.75rem; color:var(--muted); padding:10px 0; }
+@media (max-width: 860px) {
+  .rb-grid { grid-template-columns:1fr; }
+  .rb-timeline { grid-template-columns:1fr; }
+  .rb-row { grid-template-columns:1fr auto; }
+  .rb-row .when { grid-column:1 / -1; }
 }
-.msci-event-head { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-bottom:8px; }
-.msci-event-title { font-size:0.88rem; font-weight:800; letter-spacing:0.02em; }
-.msci-event-tag { font-size:0.64rem; font-weight:800; letter-spacing:0.06em; text-transform:uppercase; padding:3px 8px; border-radius:5px; background:rgba(245,158,11,0.17); color:#fbbf24; }
-.msci-event-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; }
-.msci-event-block { min-width:0; padding:9px 10px; border-radius:7px; background:rgba(0,0,0,0.13); font-size:0.73rem; line-height:1.55; }
-.msci-event-block strong { display:block; margin-bottom:4px; color:var(--text); font-size:0.72rem; }
-.msci-event-note { margin-top:9px; color:var(--muted2); font-size:0.7rem; line-height:1.6; }
-.msci-event a { color:var(--accent2); text-decoration:none; }
-.msci-event a:hover { text-decoration:underline; }
-@media (max-width: 760px) { .msci-event-grid { grid-template-columns:1fr; } }
 </style>
 </head>
 <body>
 <nav class="dash-nav" id="dashNav"></nav>
 
-<div class="section-label" style="margin-top:4px">Index Rebalance Alerts (Auto 1-Week Window)</div>
+<div class="section-label" style="margin-top:4px">Index Rebalance Tracker — MSCI · NSE Nifty · BSE Sensex · FTSE · AMFI</div>
 
-<div class="panel" id="msciInactiveNotice" style="display:none">
-  <h3>No Active Rebalance This Week</h3>
-  <p style="font-size:0.8rem;color:var(--muted2);line-height:1.6">
-    Rebalance alerts are displayed automatically for <strong>7 days</strong> when an index review is announced/effective.
-    Currently (<span id="msciTodayLabel"></span>), there is no active rebalance within its 1-week window.
-  </p>
-  <div id="upcomingRebalances" style="margin-top:12px"></div>
-  <button onclick="document.getElementById('msciRebalanceEvent').style.display='block';this.style.display='none'"
-    style="margin-top:10px;background:var(--surface2);border:1px solid var(--border2);color:var(--muted2);padding:5px 12px;border-radius:6px;font-size:0.72rem;cursor:pointer">
-    Show Last Archived Rebalance (MSCI Nov 2026)
-  </button>
+<div class="rb-legend">
+  <span class="item"><span class="rb-badge rb-b-confirmed">Confirmed</span> official notice / circular published</span>
+  <span class="item"><span class="rb-badge rb-b-estimate">Brokerage Estimate</span> projected by Nuvama / JM Financial etc., not official</span>
+  <span class="item"><span class="rb-badge rb-b-scheduled">Scheduled</span> review date set, constituents not announced</span>
 </div>
 
-<div class="msci-event" id="msciRebalanceEvent" style="display:none">
-  <div class="msci-event-head">
-    <div class="msci-event-title">MSCI November 2026 Rebalance</div>
-    <span class="msci-event-tag" id="msciEventStatus">Effective after close · 30 Nov 2026</span>
-  </div>
-  <div class="msci-event-grid">
-    <div class="msci-event-block">
-      <strong>Global Standard · new additions / deletion</strong>
-      <span style="color:var(--green)">Additions:</span> Coforge (~$630m), LIC (~$468m), Adani Green Energy (~$348m), Meesho (~$307m)<br>
-      <span style="color:var(--red)">Deletion:</span> PI Industries (~$119m estimated outflow)<br>
-      <span style="color:var(--muted2)">ICICI Prudential Life is separately shown as a deletion in the MSCI India Domestic public list. Index scope matters.</span>
-    </div>
-    <div class="msci-event-block">
-      <strong>Existing constituents · 11 expected weight increases</strong>
-      <span style="color:var(--green)">Groww / Billionbrains (~$97m), Lenskart (~$85m), JSW Steel (~$69m), Adani Energy Solutions (~$60m), Coal India (~$52m), Paytm (~$48m), Bharat Forge (~$24m), Oracle Financial Services (~$23m), Zydus Lifesciences (~$20m), Vedanta (~$20m), Bosch (~$10m).</span>
-    </div>
-    <div class="msci-event-block">
-      <strong>Existing constituents · 9 expected weight decreases</strong>
-      <span style="color:var(--red)">NTPC (~$97m), Eicher Motors (~$65m), Grasim (~$64m), REC (~$45m), HAL (~$44m), Cipla (~$38m), GAIL (~$36m), MRF (~$30m), Siemens India (~$10m).</span>
-    </div>
-    <div class="msci-event-block">
-      <strong>India Small Cap · additions / removals</strong>
-      <span style="color:var(--green)">11 additions:</span> Aequs, Apollo Micro Systems, AXISCADES, Diamond Power, E2E Networks, HUDCO, Molbio Diagnostics, PI Industries, SG Mart, Shadowfax and Viyash Scientific.<br>
-      <span style="color:var(--red)">29 deletions:</span> includes Coforge (~$97m estimated Small Cap outflow as it moves to Standard), HCC, Praj Industries, Happiest Minds, India Cements, Jupiter Wagons and others. Small Cap list changes are distinct from Standard Index additions/deletions.
-    </div>
-  </div>
-  <div class="msci-event-note">
-    <b>How to read the flow estimates:</b> Figures above are Nuvama Alternative & Quantitative Research estimates reported by Outlook Money, not confirmed fund orders. The four Standard additions total about $1.75bn estimated inflows; PI Industries has about $119m estimated outflow. Small Cap removals/additions should not be confused with a stock leaving MSCI altogether.
-    <br><b>Trading interpretation:</b> treat additions / weight increases as potential passive buying pressure and deletions / weight decreases as potential passive selling pressure. Actual price impact depends on pre-positioning, liquidity, free-float weights and market direction. Watch relative volume and closing-auction activity; do not use the flow list alone as a buy/sell signal. Keep the dashboard's existing 15:00 cutoff for fresh entries.
-    <br>Sources: <a href="https://msci.gcs-web.com/news-releases/news-release-details/msci-equity-indexes-november-2026-index-review" target="_blank" rel="noopener">MSCI November review</a> · <a href="https://www.msci.com/eqb/gimi/stddomindex/MSCI_Nov26_IndiaDom_PublicList.pdf" target="_blank" rel="noopener">MSCI India Domestic list</a> · <a href="https://www.msci.com/eqb/gimi/smallcapdom/MSCI_Nov26_SC_IndiaDom_PublicList.pdf" target="_blank" rel="noopener">MSCI India Domestic Small Cap list</a> · <a href="https://www.outlookmoney.com/invest/msci-november-2026-index-review-lic-coforge-meesho-adani-green-inflows-outflows" target="_blank" rel="noopener">Outlook Money / Nuvama stock-level estimates</a> · <a href="https://www.livemint.com/market/stock-market-news/msci-rejig-alert-adani-green-coforge-groww-ntpc-lic-among-stocks-to-see-action-on-monday-november-30-check-list-11795928001522.html" target="_blank" rel="noopener">Mint rebalance preview</a>.
+<div id="rbPreviewBar"></div>
+<div id="rbCard"></div>
+
+<div class="panel">
+  <h3>Schedule — click any event to preview</h3>
+  <div class="rb-filters" id="rbFilters"></div>
+  <div id="rbList"></div>
+  <div style="margin-top:12px;font-size:0.68rem;color:var(--muted);line-height:1.7">
+    Flow figures are <b>brokerage estimates in USD millions unless stated</b> and often differ between reports and over time — they are not confirmed fund orders.
+    Data as of <span id="rbAsOf"></span>. Always verify against the official circular before acting.
   </div>
 </div>
 
@@ -83,43 +116,474 @@
 <script>
 renderNav("msci-rebalance.html");
 
-// Each rebalance event is visible for 1 week (7 days) when news is out.
-// Includes MSCI, FTSE, Nifty 50 / Next 50, and BSE Sensex review windows.
-const REBALANCE_WINDOWS = [
-  { id: "msci-nov-2026", index: "MSCI Standard & Small Cap", label: "MSCI November 2026 Rebalance", start: "2026-11-24", end: "2026-12-01" },
-  { id: "sensex-dec-2026", index: "BSE Sensex", label: "Sensex Semi-Annual Rebalance (Dec 2026)", start: "2026-12-14", end: "2026-12-21" },
-  { id: "msci-feb-2027", index: "MSCI", label: "MSCI February 2027 Quarterly Review", start: "2027-02-22", end: "2027-03-01" },
-  { id: "ftse-mar-2027", index: "FTSE All-World / India", label: "FTSE March 2027 Semi-Annual Review", start: "2027-03-15", end: "2027-03-22" },
-  { id: "nifty-mar-2027", index: "Nifty 50 / Nifty Next 50", label: "NSE Nifty Indices Semi-Annual Rebalance", start: "2027-03-24", end: "2027-03-31" },
-  { id: "msci-may-2027", index: "MSCI", label: "MSCI May 2027 Semi-Annual Review", start: "2027-05-24", end: "2027-05-31" },
-  { id: "sensex-jun-2027", index: "BSE Sensex", label: "Sensex Semi-Annual Rebalance (Jun 2027)", start: "2027-06-14", end: "2027-06-21" },
-  { id: "msci-aug-2027", index: "MSCI", label: "MSCI August 2027 Quarterly Review", start: "2027-08-24", end: "2027-08-31" },
-  { id: "ftse-sep-2027", index: "FTSE All-World / India", label: "FTSE September 2027 Semi-Annual Review", start: "2027-09-13", end: "2027-09-20" },
-  { id: "nifty-sep-2027", index: "Nifty 50 / Nifty Next 50", label: "NSE Nifty Indices Semi-Annual Rebalance", start: "2027-09-23", end: "2027-09-30" }
+/* ════════════════════════════════════════════════════════════════════
+   DATA — append new events to REBALANCE_EVENTS (newest anywhere; order does not matter)
+
+   EVENT SCHEMA
+   {
+     id:        "msci-feb-2027",                    // unique, URL-safe; usable as #hash deep link
+     family:    "MSCI" | "NSE" | "BSE" | "FTSE" | "AMFI",
+     title:     "MSCI February 2027 Index Review",
+     scope:     "MSCI India Standard & Small Cap",  // optional subtitle
+     status:    "confirmed" | "estimate" | "scheduled",
+     announce:  "YYYY-MM-DD",                       // card becomes ACTIVE from this date ...
+     execution: "YYYY-MM-DD" | null,                // closing-auction day (passive trades)
+     effective: "YYYY-MM-DD",                       // ... through this date (inclusive)
+     datesTbc:  true,                               // optional: dates approximate -> shows "TBC" and "~"
+     announceNote / executionNote / effectiveNote:  "free text shown under each date",   // optional
+     summary:   "One or two sentences.",
+     sections: [
+       { title:"Additions", tone:"add"|"del"|"up"|"down"|"neutral",
+         items:[ { name:"Stock", flowUsd:630,        // USD m; + inflow, − outflow (optional)
+                   flowText:"+$369–391m",            // optional: overrides flowUsd display
+                   note:"small grey text" } ],       // optional
+         text:"optional paragraph under the list" }
+     ],
+     notes:   ["caveat or interpretation bullet", ...],
+     sources: [ { label:"MSCI release", url:"https://…" } ],
+     updated: "YYYY-MM-DD"
+   }
+   ════════════════════════════════════════════════════════════════════ */
+const DATA_AS_OF = "2026-12-20";
+
+const REBALANCE_EVENTS = [
+  /* ───────────────────────── BSE SENSEX · DEC 2026 ───────────────────────── */
+  {
+    id: "sensex-dec-2026", family: "BSE", status: "confirmed",
+    title: "BSE Sensex Semi-Annual Reconstitution — December 2026",
+    scope: "BSE Sensex · Sensex 50 · BSE 100 · Sensex Next 50 / Next 30 · Focused IT",
+    announce: "2026-11-20", execution: "2026-12-18", effective: "2026-12-21",
+    executionNote: "Closing auction, Fri 18 Dec", effectiveNote: "Effective at the open of Mon 21 Dec",
+    summary: "Shriram Finance replaces Trent in the 30-stock Sensex. Passive Sensex trackers (~₹1.4 lakh cr AUM per JM Financial) buy Shriram Finance and sell Trent at the 18 Dec close.",
+    sections: [
+      { title: "BSE Sensex (30)", tone: "add", items: [
+        { name: "Shriram Finance — IN", flowUsd: 391, note: "Nuvama (latest); an earlier Nuvama estimate was $369m. JM Financial: ≈₹1,900 cr (~3 days of average traded value)" }
+      ]},
+      { title: "BSE Sensex (30)", tone: "del", items: [
+        { name: "Trent — OUT (moves to Sensex Next 30)", flowUsd: -329, note: "Nuvama (latest); earlier estimate $294m. JM Financial: a little over 4 days of normal trading" }
+      ]},
+      { title: "BSE Sensex 50", tone: "neutral", items: [
+        { name: "Divi's Laboratories — IN" }, { name: "Wipro — OUT" }
+      ]},
+      { title: "BSE 100 · 5 in / 5 out", tone: "add", items: [
+        { name: "Multi Commodity Exchange of India — IN" }, { name: "Vedanta Aluminium Metal — IN" },
+        { name: "Laurus Labs — IN" }, { name: "Bharat Heavy Electricals — IN" }, { name: "GE Vernova T&D India — IN" }
+      ]},
+      { title: "BSE 100 · removed", tone: "del", items: [
+        { name: "Punjab National Bank" }, { name: "Godrej Consumer Products" }, { name: "SRF" },
+        { name: "Shree Cement" }, { name: "Havells India" }
+      ]},
+      { title: "Sensex Next 50 · six changes", tone: "neutral", items: [
+        { name: "IN: MCX, Vedanta Aluminium Metal, Laurus Labs, BHEL, GE Vernova T&D, Wipro" },
+        { name: "OUT: Divi's Labs, Havells, Godrej Consumer, Shree Cement, SRF, PNB" }
+      ], text: "Reports differ slightly on the exact Next 50 list; the six-change version is from Kotak Neo / Indian Opinion." },
+      { title: "Sensex Next 30 · Focused IT · Bankex", tone: "neutral", items: [
+        { name: "Next 30 IN: Trent, Adani Power, Federal Bank, MCX, Cummins India" },
+        { name: "Next 30 OUT: Britannia, HDFC Life, Suzlon Energy, Wipro, Shriram Finance" },
+        { name: "Focused IT: Sagility replaces L&T Technology Services" },
+        { name: "BSE Bankex: no change" }
+      ]}
+    ],
+    notes: [
+      "Shriram Finance cleared the automatic-inclusion threshold by ~16%; Trent fell ~6% short of the retention level (JM Financial).",
+      "Vedanta Aluminium Metal is also a FTSE addition executing at the same 18 Dec close (see FTSE December 2026) — overlapping flows.",
+      "By 20 Dec the passive trades have already executed; the remaining event is the effective date on 21 Dec."
+    ],
+    sources: [
+      { label: "CNBC-TV18 — BSE announcement (20 Nov)", url: "https://www.tradingview.com/news/cnbctv:e1b6f3b4d094b:0/" },
+      { label: "Upstox — last day before rejig", url: "https://upstox.com/news/market-news/stocks/last-day-before-bse-sensex-rejig-shriram-finance-to-replace-trent-among-top-30-stocks-next-week-on-december-21/article-205269/" },
+      { label: "Kotak Neo — full change list", url: "https://www.kotakneo.com/news/market-news/bse-sensex-reshuffle-shriram-finance-replaces-trent-21-december/" },
+      { label: "Business Today — Nuvama $391m / $329m", url: "https://www.businesstoday.in/markets/stocks/story/sensex-rejig-on-december-18-shriram-finance-to-replace-trent-in-30-stock-index-573966-2026-12-17" },
+      { label: "Business Today — JM Financial ₹1,900 cr", url: "https://www.businesstoday.in/amp/markets/stocks/story/trent-shriram-finance-react-to-sensex-rejig-reports-check-details-574169-2026-12-18" },
+      { label: "Indian Opinion — index-by-index list", url: "https://indianopinion.org/shriram-finance-to-join-bse-sensex-trent-out-from-december-21/" }
+    ],
+    updated: "2026-12-20"
+  },
+
+  /* ───────────────────────── FTSE · DEC 2026 ───────────────────────── */
+  {
+    id: "ftse-dec-2026", family: "FTSE", status: "confirmed",
+    title: "FTSE Global Equity Index Series — December 2026 Quarterly Review",
+    scope: "FTSE All-World / All Cap · India",
+    announce: "2026-12-07", execution: "2026-12-18", effective: "2026-12-21", datesTbc: false,
+    announceNote: "Approximate — FTSE lockdown for non-US securities starts 7 Dec; exact notice date not retrieved",
+    executionNote: "Prices as of close Fri 18 Dec", effectiveNote: "Effective from the open of Mon 21 Dec",
+    summary: "Vedanta Aluminium Metal joins FTSE's global series (largest India inflow of the review); several smaller names see passive selling.",
+    sections: [
+      { title: "Addition", tone: "add", items: [
+        { name: "Vedanta Aluminium Metal — IN", flowUsd: 320, note: "Nuvama; second-largest inflow of Dec Sensex + FTSE changes after Shriram Finance" }
+      ]},
+      { title: "Weight increase", tone: "up", items: [
+        { name: "Bajaj Finance", flowUsd: 40, note: "Largest weight-increase inflow (Zee Business / Nuvama)" }
+      ], text: "Zee Business' headline also cites inflows for Paytm and Groww; amounts were not retrievable." },
+      { title: "Expected outflows", tone: "del", items: [
+        { name: "RBL Bank", flowUsd: -31 }, { name: "Vishal Mega Mart", flowUsd: -20 },
+        { name: "Sammaan Capital", flowUsd: -13 }, { name: "Shyam Metalics", flowUsd: -6 }, { name: "Usha Martin", flowUsd: -3 }
+      ]}
+    ],
+    notes: [
+      "Constituent list is taken from news reports of FTSE Russell's announcement — confirm against the FTSE notice before relying on it.",
+      "Executed at the 18 Dec closing auction together with the Sensex changes."
+    ],
+    sources: [
+      { label: "Zee Business — full list of changes", url: "https://www.zeebiz.com/market-news/news-ftse-index-rejig-vedanta-stocks-paytm-groww-set-for-inflows-check-full-list-of-changes-407260" },
+      { label: "alCircle — Vedanta Aluminium $320m", url: "https://www.alcircle.com/news/vedanta-aluminium-s-ftse-entry-could-trigger-320-million-fund-buying-122413" },
+      { label: "IndiaBlooms — Nuvama estimate", url: "https://www.indiablooms.com/finance/vedanta-aluminium-joins-ftse-global-indexall-details-here/details" },
+      { label: "FTSE GEIS 2026 review schedule (FAQ)", url: "https://www.lseg.com/content/dam/ftse-russell/en_us/documents/policy-documents/ftse-faq-document-geis-2026.pdf" }
+    ],
+    updated: "2026-12-20"
+  },
+
+  /* ───────────────────────── AMFI · H1 CY27 ───────────────────────── */
+  {
+    id: "amfi-h1-cy27", family: "AMFI", status: "estimate",
+    title: "AMFI Semi-Annual Stock Categorisation — Jan–Jun 2027 list",
+    scope: "Large Cap (rank 1–100) · Mid Cap (101–250) · Small Cap (251+)",
+    announce: "2027-01-01", execution: null, effective: "2027-02-01", datesTbc: true,
+    announceNote: "List expected in the first week of January — exact date TBC",
+    effectiveNote: "Takes effect 1 Feb 2027 (data window 1 Jul – 31 Dec 2026)",
+    summary: "AMFI re-ranks stocks by average market cap each half-year, which changes the universe for large/mid/small-cap mutual fund schemes. No passive index flows result directly.",
+    sections: [
+      { title: "Candidates to enter Large Cap (Nuvama early estimate)", tone: "add", items: [
+        { name: "Jio Platforms", note: "new entrant" }, { name: "NSE", note: "new entrant" },
+        { name: "Lenskart Solutions" }, { name: "LG Electronics India" }, { name: "Bosch" },
+        { name: "Siemens Energy India" }, { name: "Lodha Developers" }, { name: "Zydus Lifesciences" }
+      ], text: "Reports differ on whether the list is 6 or 7 mid-to-large upgrades plus new entrants; treat names as indicative." },
+      { title: "Mid Cap universe — names flagged for changes", tone: "neutral", items: [
+        { name: "Ather Energy" }, { name: "RBL Bank" }, { name: "Gland Pharma" }, { name: "PhysicsWallah" },
+        { name: "SBI Funds Management — may become a Mid Cap" }
+      ], text: "Direction of each move is not specified in the reports retrieved." }
+    ],
+    notes: [
+      "Nuvama's own caveat: re-categorisation does not by itself create incremental inflows or outflows — fund managers use it to adjust portfolios within category mandates.",
+      "Final classification depends on market caps at the cut-off; borderline names can still change before the official list."
+    ],
+    sources: [
+      { label: "5paisa — Nuvama H1 CY27 estimates", url: "https://www.5paisa.com/blog/amfi-h1-cy27-rejig-jio-platforms-nse-lenskart-large-cap-category" },
+      { label: "inkl / Business Standard — effective 1 Feb 2027", url: "https://www.inkl.com/news/amfi-reshuffle-nse-may-get-largecap-status-sbi-fund-management-may-become-midcap-in-h1-cy27" },
+      { label: "AMFI (official list when published)", url: "https://www.amfiindia.com" }
+    ],
+    updated: "2026-12-20"
+  },
+
+  /* ───────────────────────── MSCI · FEB 2027 ───────────────────────── */
+  {
+    id: "msci-feb-2027", family: "MSCI", status: "estimate",
+    title: "MSCI February 2027 Index Review",
+    scope: "MSCI India Standard · Small Cap",
+    announce: "2027-02-09", execution: "2027-02-26", effective: "2027-03-01",
+    announceNote: "After market hours (MSCI schedule — confirmed date)",
+    executionNote: "Close of last business day of Feb (derived from 1 Mar effective date)",
+    effectiveNote: "Effective 1 Mar 2027 (MSCI schedule — confirmed date)",
+    summary: "Dates are official; the constituent changes below are early brokerage projections (JM Financial, reported 15 Dec) and will be replaced by MSCI's list on 9 Feb.",
+    sections: [
+      { title: "Potential additions to MSCI India Standard", tone: "add", items: [
+        { name: "NSE", flowUsd: 500 }, { name: "SAIL", flowUsd: 230 }
+      ]},
+      { title: "Potential Small Cap → Standard upgrades", tone: "up", items: [
+        { name: "Glenmark Pharmaceuticals", flowUsd: 362 }, { name: "Ather Energy", flowUsd: 326 }, { name: "UNO Minda", flowUsd: 207 }
+      ]},
+      { title: "Possible exclusions (buffer-threshold risk)", tone: "del", items: [
+        { name: "Waaree Energies", flowUsd: -195 }, { name: "Page Industries", flowUsd: -185 }, { name: "ICICI Prudential Life Insurance", flowUsd: -156 }
+      ]}
+    ],
+    notes: [
+      "Reports quote ~$1.9bn of passive inflows for the five additions/upgrades, but the five figures listed add up to ~$1.63bn; the reports do not explain the gap.",
+      "Names are probabilities, not decisions. Expect run-up buying in candidates before 9 Feb and possible reversals if a name is left out."
+    ],
+    sources: [
+      { label: "MSCI — review announcement/effective dates", url: "https://www.msci.com/eqb/pressreleases/archive/ir_dates.pdf" },
+      { label: "Free Press Journal — JM Financial estimates", url: "https://www.freepressjournal.in/business/msci-feb-review-nse-sail-glenmark-ather-energy-and-uno-minda-likely-to-enter-india-standard-index" },
+      { label: "Kotak Neo — Feb 2027 preview", url: "https://www.kotakneo.com/news/market-news/msci-india-standard-index-may-add-nse-and-sail-in-february-2027-review-triggering-estimated-1-9-billion-inflows/" },
+      { label: "Zee Business — Feb 2027 preview", url: "https://www.zeebiz.com/market-news/video-gallery-msci-india-index-feb-2027-rebalancing-nse-sail-entries-flow-407081" }
+    ],
+    updated: "2026-12-20"
+  },
+
+  /* ───────────────────────── FTSE · MAR 2027 ───────────────────────── */
+  {
+    id: "ftse-mar-2027", family: "FTSE", status: "scheduled",
+    title: "FTSE Global Equity Index Series — March 2027 Semi-Annual Review",
+    scope: "FTSE All-World / All Cap · India",
+    announce: "2027-02-20", execution: "2027-03-19", effective: "2027-03-22", datesTbc: true,
+    announceNote: "TBC — FTSE publishes the exact notice date closer to the review; ~mid/late Feb assumed",
+    executionNote: "Prices as of close Fri 19 Mar", effectiveNote: "Effective from the open of Mon 22 Mar (per FTSE FAQ)",
+    summary: "Semi-annual review with a 31 Dec 2026 data cut-off. For the first time, stocks listed on the BSE main board will be assessed for eligibility.",
+    sections: [
+      { title: "What to watch", tone: "neutral", items: [
+        { name: "BSE main-board eligibility begins", note: "FTSE cleared BSE as an eligible exchange from this review" },
+        { name: "Vietnam reclassification — tranche 2", note: "investability weight rises to 20% (from 10%) at this review" }
+      ]}
+    ],
+    notes: [
+      "No constituent list or brokerage flow estimates were found yet — add them here when they appear (Nuvama's FTSE previews usually follow the announcement).",
+      "The announcement date above is an assumption; the effective-date pattern (Monday after the third Friday) matches FTSE's published 2026 schedule."
+    ],
+    sources: [
+      { label: "FTSE Russell notice — BSE eligibility", url: "https://research.ftserussell.com/products/index-notices/home/getnotice/?id=2621653" },
+      { label: "Business Standard — BSE eligible from March 2027", url: "https://www.business-standard.com/markets/news/ftse-russell-equity-indices-clears-bse-as-eligible-exchange-from-march-2027-126082100045_1.html" },
+      { label: "FTSE FAQ — Vietnam tranches (22 Mar 2027)", url: "https://www.lseg.com/content/dam/ftse-russell/en_us/documents/policy-documents/ftse-faq-document-vietnam-reclassification.pdf" }
+    ],
+    updated: "2026-12-20"
+  },
+
+  /* ───────────────────────── NSE NIFTY · MAR 2027 ───────────────────────── */
+  {
+    id: "nifty-mar-2027", family: "NSE", status: "scheduled",
+    title: "NSE Indices Semi-Annual Review — March 2027",
+    scope: "Nifty 50 · Next 50 · Nifty 100 · Midcap 150 · Smallcap 250 · Nifty 500",
+    announce: "2027-02-23", execution: null, effective: "2027-03-30", datesTbc: true,
+    announceNote: "TBC — previous cycle (Mar 2026) was announced ~23 Feb and effective 30 Mar",
+    effectiveNote: "TBC — NSE publishes the exact date with the announcement",
+    summary: "Nifty 50 changes are decided on six-month average free-float market cap to 31 Jan 2027 (F&O-eligible stocks only). No official list or brokerage estimate has been published yet.",
+    sections: [
+      { title: "Process", tone: "neutral", items: [
+        { name: "Data window", note: "1 Aug 2026 – 31 Jan 2027 (six-month average free-float market cap)" },
+        { name: "Nifty 50 eligibility", note: "must be in NSE F&O segment" },
+        { name: "Last cycle (Sep 2026)", note: "BSE Ltd replaced Wipro in Nifty 50" }
+      ]}
+    ],
+    notes: [
+      "Nuvama's previews for the March 2026 cycle appeared from late January 2026, so estimates for this review should start around the same time — add them here as an 'estimate' update.",
+      "Dates above are placeholders based on the previous cycle."
+    ],
+    sources: [
+      { label: "NSE Indices — official announcements", url: "https://www.niftyindices.com" },
+      { label: "Previous cycle: Sep 2026 NSE circular", url: "https://nsearchives.nseindia.com/content/circulars/FAOP76591.pdf" }
+    ],
+    updated: "2026-12-20"
+  },
+
+  /* ───────────────────────── MSCI · NOV 2026 (completed) ───────────────────────── */
+  {
+    id: "msci-nov-2026", family: "MSCI", status: "confirmed",
+    title: "MSCI November 2026 Index Review",
+    scope: "MSCI India Standard · Small Cap",
+    announce: "2026-11-11", execution: "2026-11-30", effective: "2026-12-01",
+    executionNote: "Close of Mon 30 Nov", effectiveNote: "First session on new weights: Tue 1 Dec",
+    summary: "Four Standard additions (Coforge, LIC, Adani Green, Meesho) and one deletion (PI Industries), plus 20 weight changes among existing constituents.",
+    sections: [
+      { title: "Global Standard · additions", tone: "add", items: [
+        { name: "Coforge", flowUsd: 630 }, { name: "LIC", flowUsd: 468 },
+        { name: "Adani Green Energy", flowUsd: 348 }, { name: "Meesho", flowUsd: 307 }
+      ]},
+      { title: "Global Standard · deletion", tone: "del", items: [
+        { name: "PI Industries", flowUsd: -119, note: "another report shows ~$106m" }
+      ], text: "ICICI Prudential Life is shown as a deletion only in the MSCI India Domestic list — index scope matters." },
+      { title: "Existing constituents · 11 weight increases", tone: "up", items: [
+        { name: "Groww / Billionbrains", flowUsd: 97 }, { name: "Lenskart", flowUsd: 85 }, { name: "JSW Steel", flowUsd: 69 },
+        { name: "Adani Energy Solutions", flowUsd: 60 }, { name: "Coal India", flowUsd: 52 }, { name: "Paytm", flowUsd: 48 },
+        { name: "Bharat Forge", flowUsd: 24 }, { name: "Oracle Financial Services", flowUsd: 23 }, { name: "Zydus Lifesciences", flowUsd: 20 },
+        { name: "Vedanta", flowUsd: 20 }, { name: "Bosch", flowUsd: 10 }
+      ]},
+      { title: "Existing constituents · 9 weight decreases", tone: "down", items: [
+        { name: "NTPC", flowUsd: -97 }, { name: "Eicher Motors", flowUsd: -65 }, { name: "Grasim", flowUsd: -64 },
+        { name: "REC", flowUsd: -45 }, { name: "HAL", flowUsd: -44 }, { name: "Cipla", flowUsd: -38 },
+        { name: "GAIL", flowUsd: -36 }, { name: "MRF", flowUsd: -30 }, { name: "Siemens India", flowUsd: -10 }
+      ]},
+      { title: "India Small Cap · 11 additions / 29 deletions", tone: "neutral", items: [
+        { name: "Added: Aequs, Apollo Micro Systems, AXISCADES, Diamond Power, E2E Networks, HUDCO, Molbio Diagnostics, PI Industries, SG Mart, Shadowfax, Viyash Scientific" },
+        { name: "Removed (incl.): Coforge (~$97m Small Cap outflow as it moves up), HCC, Praj Industries, Happiest Minds, India Cements, Jupiter Wagons" }
+      ], text: "Nuvama estimates ~$95m total inflows into the 11 Small Cap additions. Small Cap changes are distinct from Standard Index changes." }
+    ],
+    notes: [
+      "Flow figures are Nuvama Alternative & Quantitative Research estimates as reported by Outlook Money; other reports show slightly different numbers (e.g. Groww ~$95m).",
+      "The four Standard additions total ≈$1.75bn of estimated inflows."
+    ],
+    sources: [
+      { label: "MSCI November review", url: "https://msci.gcs-web.com/news-releases/news-release-details/msci-equity-indexes-november-2026-index-review" },
+      { label: "MSCI India Domestic list", url: "https://www.msci.com/eqb/gimi/stddomindex/MSCI_Nov26_IndiaDom_PublicList.pdf" },
+      { label: "MSCI India Domestic Small Cap list", url: "https://www.msci.com/eqb/gimi/smallcapdom/MSCI_Nov26_SC_IndiaDom_PublicList.pdf" },
+      { label: "Outlook Money / Nuvama estimates", url: "https://www.outlookmoney.com/invest/msci-november-2026-index-review-lic-coforge-meesho-adani-green-inflows-outflows" },
+      { label: "Mint rebalance preview", url: "https://www.livemint.com/market/stock-market-news/msci-rejig-alert-adani-green-coforge-groww-ntpc-lic-among-stocks-to-see-action-on-monday-november-30-check-list-11795928001522.html" }
+    ],
+    updated: "2026-12-20"
+  },
+
+  /* ───────────────────────── NSE NIFTY · SEP 2026 (completed) ───────────────────────── */
+  {
+    id: "nifty-sep-2026", family: "NSE", status: "confirmed",
+    title: "NSE Indices Semi-Annual Review — September 2026",
+    scope: "Nifty 50 · Next 50 · Nifty 100 · Midcap 150 · Smallcap 250 · Nifty 500",
+    announce: "2026-08-10", execution: "2026-09-29", effective: "2026-09-30",
+    executionNote: "Close of Tue 29 Sep", effectiveNote: "Effective 30 Sep",
+    summary: "BSE Ltd replaced Wipro in the Nifty 50 (BSE's six-month avg free-float mcap ₹1,40,879 cr vs ₹55,930 cr for Wipro).",
+    sections: [
+      { title: "Nifty 50", tone: "add", items: [
+        { name: "BSE Ltd — IN", flowText: "+$600–741m", note: "Nuvama estimates varied by report" }
+      ]},
+      { title: "Nifty 50", tone: "del", items: [
+        { name: "Wipro — OUT (moves to Next 50)", flowText: "−$200–246m", note: "Nuvama; CNBC-TV18 cited >$240m" }
+      ]},
+      { title: "Nifty Next 50 · inclusions", tone: "add", items: [
+        { name: "Vedanta Aluminium Metal", flowText: "+$144–145m" }, { name: "Polycab India", flowText: "+$90m" },
+        { name: "Wipro (from Nifty 50)", flowText: "+$89–91m" }, { name: "Hitachi Energy India (Power India)", flowText: "+$79–83m" },
+        { name: "Vodafone Idea", flowText: "+$65–78m" }
+      ]},
+      { title: "Nifty Next 50 · exclusions", tone: "del", items: [
+        { name: "Indian Hotels", flowUsd: -118 }, { name: "United Spirits" }, { name: "REC" }, { name: "Lodha Developers" }, { name: "Shree Cement" }
+      ]},
+      { title: "Midcap 150 · 13 in / 13 out", tone: "neutral", items: [
+        { name: "IN (12 named): Aster DM, Embassy Office Parks REIT, FACT, Hindustan Copper, Indian Hotels, IOB, Lodha, Meesho, Narayana Hrudayalaya, REC, Shree Cement, United Spirits" },
+        { name: "OUT (incl.): BSE, Hitachi Energy India, Polycab India, KPIT Technologies, Tata Elxsi" }
+      ]},
+      { title: "Smallcap 250 · Nifty 500", tone: "neutral", items: [
+        { name: "Nifty Smallcap 250: 33 additions / 33 exclusions (Tata Investment Corp excluded)" },
+        { name: "Nifty 500: 27 entrants and exits" }
+      ]}
+    ],
+    notes: [
+      "Brokerage flow ranges differ between early (Aug) and later reports; shown as ranges.",
+      "Nifty Midcap Select swapped BSE and Fortis out in a related index circular dated 29 Sep."
+    ],
+    sources: [
+      { label: "NSE circular (Nifty 50 replacement)", url: "https://nsearchives.nseindia.com/content/circulars/FAOP76591.pdf" },
+      { label: "Business Standard — Nifty 50 / Midcap / Smallcap changes", url: "https://www.business-standard.com/markets/capital-market-news/nifty-50-to-see-bse-replace-wipro-in-september-index-reshuffle-126081100229_1.html" },
+      { label: "CNBC-TV18 — Next 50 flows", url: "https://www.tradingview.com/news/cnbctv:63f98cd58094b:0/" },
+      { label: "Zee Business — Nuvama flows", url: "https://www.zeebiz.com/market-news/news-nifty50-rejig-bse-to-see-600-million-inflow-wipro-faces-200-million-outflow-check-key-changes-402940" },
+      { label: "5paisa — Nuvama $741m / $246m", url: "https://www.5paisa.com/news/nifty-rejig-bse-to-replace-wipro-in-nifty-50-as-per-a-nuvama-report" }
+    ],
+    updated: "2026-12-20"
+  }
 ];
 
-(function checkRebalanceWindows() {
-  const today = dateKey(istNow().date);
-  const active = REBALANCE_WINDOWS.find(w => today >= w.start && today <= w.end);
-  const card = document.getElementById("msciRebalanceEvent");
-  const notice = document.getElementById("msciInactiveNotice");
-  const lbl = document.getElementById("msciTodayLabel");
-  if (lbl) lbl.textContent = today;
+/* ════════════════════════ ENGINE ════════════════════════ */
+const FAMILIES = {
+  MSCI: { label: "MSCI",        color: "#60a5fa", order: 0 },
+  NSE:  { label: "NSE Nifty",   color: "#c4b5fd", order: 1 },
+  BSE:  { label: "BSE Sensex",  color: "#fdba74", order: 2 },
+  FTSE: { label: "FTSE",        color: "#5eead4", order: 3 },
+  AMFI: { label: "AMFI",        color: "#cbd5e1", order: 4 }
+};
+const STATUS_LABEL = { confirmed: "Confirmed", estimate: "Brokerage Estimate", scheduled: "Scheduled" };
+const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const DOW = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
 
-  const upcomingEl = document.getElementById("upcomingRebalances");
-  if (upcomingEl) {
-    const upcoming = REBALANCE_WINDOWS.filter(w => w.end >= today).slice(0, 5);
-    upcomingEl.innerHTML = `<div style="font-size:0.72rem;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:0.06em;margin-bottom:6px">Upcoming Rebalance Windows</div>` +
-      (upcoming.length ? upcoming.map(w => `<div class="data-row"><span class="label"><strong>${escHtml(w.index)}</strong> · ${escHtml(w.label)}</span><span class="val" style="color:var(--yellow)">${w.start} → ${w.end}</span></div>`).join("") : `<div style="font-size:0.75rem;color:var(--muted)">No upcoming windows scheduled.</div>`);
-  }
+const TODAY = dateKey(istNow().date);   // YYYY-MM-DD in IST (existing helpers)
+const utc = k => { const [y, m, d] = k.split("-").map(Number); return Date.UTC(y, m - 1, d); };
+const daysFromToday = k => Math.round((utc(k) - utc(TODAY)) / 86400000);
+const fmtDate = k => { const [y, m, d] = k.split("-").map(Number); return `${DOW[new Date(Date.UTC(y, m - 1, d)).getUTCDay()]}, ${String(d).padStart(2, "0")} ${MON[m - 1]} ${y}`; };
+const fmtShort = k => { const [y, m, d] = k.split("-").map(Number); return `${String(d).padStart(2, "0")} ${MON[m - 1]} ${y}`; };
+const rel = k => { const n = daysFromToday(k); return n === 0 ? "today" : n > 0 ? `in ${n} day${n === 1 ? "" : "s"}` : `${-n} day${n === -1 ? "" : "s"} ago`; };
+const phaseOf = e => TODAY < e.announce ? "upcoming" : TODAY <= e.effective ? "active" : "done";
+const esc = s => escHtml(String(s ?? ""));
 
-  if (active) {
-    if (card) card.style.display = "block";
-    if (notice) notice.style.display = "none";
-  } else {
-    if (card) card.style.display = "none";
-    if (notice) notice.style.display = "block";
-  }
+function fmtFlow(it) {
+  if (it.flowText) return { t: it.flowText, c: /^[−-]/.test(it.flowText) ? "neg" : "pos" };
+  if (typeof it.flowUsd !== "number") return null;
+  const a = Math.abs(it.flowUsd), s = a >= 1000 ? `$${(a / 1000).toFixed(2)}bn` : `$${a}m`;
+  return it.flowUsd >= 0 ? { t: "+~" + s, c: "pos" } : { t: "−~" + s, c: "neg" };
+}
+
+function pickAuto(list) {
+  const active = list.filter(e => phaseOf(e) === "active")
+    .sort((a, b) => a.effective.localeCompare(b.effective) || FAMILIES[a.family].order - FAMILIES[b.family].order);
+  if (active.length) return { main: active[0], others: active.slice(1), why: "active" };
+  const up = list.filter(e => phaseOf(e) === "upcoming").sort((a, b) => a.announce.localeCompare(b.announce));
+  if (up.length) return { main: up[0], others: [], why: "next" };
+  const done = list.slice().sort((a, b) => b.effective.localeCompare(a.effective));
+  return { main: done[0], others: [], why: "last" };
+}
+
+function renderTimeline(e) {
+  const approx = e.datesTbc ? "~" : "";
+  const steps = [
+    { k: "Announced",                 d: e.announce,  n: e.announceNote },
+    e.execution ? { k: "Closing-auction execution", d: e.execution, n: e.executionNote } : null,
+    { k: "Effective",                 d: e.effective, n: e.effectiveNote }
+  ].filter(Boolean);
+  let nextMarked = false;
+  return `<div class="rb-timeline">` + steps.map(s => {
+    const n = daysFromToday(s.d);
+    let cls = "";
+    if (n < 0) cls = "done"; else if (n === 0) cls = "today";
+    if (n >= 0 && !nextMarked) { cls += " next"; nextMarked = true; }
+    const mark = n < 0 ? "✓ " : "";
+    return `<div class="rb-step ${cls}"><div class="k">${esc(s.k)}</div><div class="d">${mark}${approx}${esc(fmtDate(s.d))}</div><div class="r">${esc(rel(s.d))}${s.n ? " · " + esc(s.n) : ""}</div></div>`;
+  }).join("") + `</div>`;
+}
+
+function renderSection(sec) {
+  const items = (sec.items || []).map(it => {
+    const f = fmtFlow(it);
+    return `<div class="rb-item"><div class="n">${esc(it.name)}${it.note ? `<small>${esc(it.note)}</small>` : ""}</div>${f ? `<div class="f ${f.c}">${esc(f.t)}</div>` : ""}</div>`;
+  }).join("");
+  return `<div class="rb-sec ${esc(sec.tone || "neutral")}"><h4><span class="dot"></span>${esc(sec.title)}</h4>${items}${sec.text ? `<p>${esc(sec.text)}</p>` : ""}</div>`;
+}
+
+function badgesFor(e) {
+  const ph = phaseOf(e);
+  const phTxt = ph === "active" ? "Active now" : ph === "upcoming" ? "Upcoming" : "Completed";
+  return `<span class="rb-fam" style="background:${FAMILIES[e.family].color}">${esc(FAMILIES[e.family].label)}</span>` +
+    `<span class="rb-badge rb-b-${e.status}">${esc(STATUS_LABEL[e.status])}</span>` +
+    `<span class="rb-badge rb-b-${ph === "active" ? "active" : ph === "upcoming" ? "upcoming" : "done"}">${phTxt}</span>` +
+    (e.datesTbc ? `<span class="rb-badge rb-b-tbc">Dates TBC</span>` : "");
+}
+
+const SHARED_NOTE = `Treat additions / weight increases as potential passive buying and deletions / weight decreases as potential passive selling at the closing auction. Actual price impact depends on pre-positioning, liquidity, free-float weights and market direction. Watch relative volume and closing-auction activity; do not use a flow list alone as a buy/sell signal. Keep the dashboard's existing 15:00 cutoff for fresh entries.`;
+
+function renderCard(e, auto) {
+  const others = auto && auto.others.length
+    ? `<div class="rb-others">Also active: ${auto.others.map(o => `<button onclick="selectEvent('${esc(o.id)}')">${esc(o.title)}</button>`).join("")}</div>` : "";
+  const notes = (e.notes || []).concat([SHARED_NOTE]);
+  return `<div class="rb-card ${esc(e.status)}">
+    <div class="rb-head"><div><div class="rb-title">${esc(e.title)}</div>${e.scope ? `<div style="font-size:0.68rem;color:var(--muted);margin-top:2px">${esc(e.scope)}</div>` : ""}</div><div class="rb-badges">${badgesFor(e)}</div></div>
+    ${others}
+    <div class="rb-summary">${esc(e.summary)}</div>
+    ${renderTimeline(e)}
+    <div class="rb-grid">${(e.sections || []).map(renderSection).join("")}</div>
+    <div class="rb-notes"><b style="color:var(--text)">Notes</b><ul>${notes.map(n => `<li>${esc(n)}</li>`).join("")}</ul></div>
+    <div class="rb-sources">Sources: ${(e.sources || []).map(s => `<a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(s.label)}</a>`).join(" · ")} <span style="color:var(--muted)">· updated ${esc(fmtShort(e.updated))}</span></div>
+  </div>`;
+}
+
+let famFilter = "ALL", selectedId = null, auto = null;
+
+function render() {
+  const e = REBALANCE_EVENTS.find(x => x.id === selectedId) || auto.main;
+  const bar = document.getElementById("rbPreviewBar");
+  const previewing = e.id !== auto.main.id;
+  bar.innerHTML = previewing
+    ? `<div class="rb-preview"><span>Previewing <b>${esc(e.title)}</b> (${esc(phaseOf(e) === "done" ? "completed" : phaseOf(e))})</span><button class="rb-chip" onclick="selectEvent(null)">↩ Back to ${auto.why === "active" ? "active" : auto.why === "next" ? "next upcoming" : "latest"} event</button></div>`
+    : (auto.why === "active" ? "" : `<div class="rb-preview"><span>No rebalance is active today (${esc(fmtShort(TODAY))}) — showing the <b>${auto.why === "next" ? "next upcoming" : "most recent"}</b> event.</span></div>`);
+  document.getElementById("rbCard").innerHTML = renderCard(e, previewing ? null : auto);
+
+  // filters
+  document.getElementById("rbFilters").innerHTML = ["ALL", ...Object.keys(FAMILIES)].map(f =>
+    `<button class="rb-chip ${famFilter === f ? "on" : ""}" onclick="setFilter('${f}')">${f === "ALL" ? "All indices" : esc(FAMILIES[f].label)}</button>`).join("");
+
+  // list
+  const vis = REBALANCE_EVENTS.filter(x => famFilter === "ALL" || x.family === famFilter);
+  const live = vis.filter(x => phaseOf(x) !== "done").sort((a, b) => (phaseOf(a) === "active" ? 0 : 1) - (phaseOf(b) === "active" ? 0 : 1) || a.effective.localeCompare(b.effective));
+  const past = vis.filter(x => phaseOf(x) === "done").sort((a, b) => b.effective.localeCompare(a.effective));
+  const row = x => {
+    const approx = x.datesTbc ? "~" : "";
+    return `<button class="rb-row ${x.id === e.id ? "sel" : ""}" onclick="selectEvent('${esc(x.id)}')">
+      <span class="when">${approx}${esc(fmtShort(x.announce))} → ${approx}${esc(fmtShort(x.effective))}<br><span style="color:var(--muted)">effective ${esc(rel(x.effective))}</span></span>
+      <span class="rb-fam" style="background:${FAMILIES[x.family].color}">${esc(FAMILIES[x.family].label)}</span>
+      <span class="ttl">${esc(x.title)}<small>${esc(x.scope || "")}</small></span>
+      <span class="rb-badges"><span class="rb-badge rb-b-${x.status}">${esc(STATUS_LABEL[x.status])}</span>${phaseOf(x) === "active" ? `<span class="rb-badge rb-b-active">Active</span>` : ""}</span>
+    </button>`;
+  };
+  document.getElementById("rbList").innerHTML =
+    `<div class="rb-group">Active &amp; upcoming</div>${live.length ? live.map(row).join("") : `<div class="rb-empty">No active or upcoming events for this filter.</div>`}` +
+    `<div class="rb-group">Recent (completed)</div>${past.length ? past.map(row).join("") : `<div class="rb-empty">No completed events for this filter.</div>`}`;
+}
+
+function selectEvent(id) {
+  selectedId = id;
+  if (id) history.replaceState(null, "", "#" + id); else history.replaceState(null, "", location.pathname + location.search);
+  render();
+  if (id) document.getElementById("rbCard").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function setFilter(f) { famFilter = f; render(); }
+
+(function init() {
+  document.getElementById("rbAsOf").textContent = fmtShort(DATA_AS_OF);
+  auto = pickAuto(REBALANCE_EVENTS);
+  const h = decodeURIComponent(location.hash.replace(/^#/, ""));
+  if (h && REBALANCE_EVENTS.some(x => x.id === h)) selectedId = h;
+  render();
 })();
 </script>
 </body>

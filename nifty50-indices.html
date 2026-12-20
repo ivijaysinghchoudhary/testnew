@@ -73,7 +73,8 @@
 <div class="ticker-wrapper">
   <div class="ticker-meta">
     <span>Nifty 50 — All Stocks <span id="tickerUpdated" style="color:var(--muted)"></span></span>
-    <div style="display:flex;align-items:center;gap:10px">
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+      <input id="tickerSearch" type="text" placeholder="Filter symbol..." oninput="tickerPage=0;renderTickerPage()" style="background:var(--surface2);border:1px solid var(--border2);color:var(--text);padding:3px 8px;border-radius:5px;font-size:0.72rem;width:120px">
       <span id="tickerPageLabel" style="color:var(--muted2)">Page 1/5</span>
       <div class="ticker-page-dots" id="tickerDots"></div>
       <button onclick="tickerPrev()" style="background:var(--surface2);border:1px solid var(--border2);color:var(--muted2);padding:2px 8px;border-radius:5px;cursor:pointer;font-size:0.72rem">‹</button>
@@ -121,11 +122,17 @@ let tickerAutoInterval = null;
 let tickerAutoPlay = true;
 
 function renderTickerPage() {
+  const q = (document.getElementById("tickerSearch")?.value || "").trim().toUpperCase();
+  const filtered = q ? tickerData.filter(s => s.name.toUpperCase().includes(q)) : tickerData;
   const start = tickerPage * TICKER_PAGE_SIZE;
-  const slice = tickerData.slice(start, start + TICKER_PAGE_SIZE);
+  const slice = filtered.slice(start, start + TICKER_PAGE_SIZE);
   const grid = document.getElementById("tickerGrid");
-  if (!grid || !slice.length) return;
-  const totalPages = Math.ceil(tickerData.length / TICKER_PAGE_SIZE) || 5;
+  if (!grid) return;
+  if (!slice.length) {
+    grid.innerHTML = `<div style="grid-column:1/-1;color:var(--muted);font-size:0.75rem;padding:8px">No matching stocks</div>`;
+    return;
+  }
+  const totalPages = Math.ceil(filtered.length / TICKER_PAGE_SIZE) || 1;
   grid.innerHTML = slice.map(s => {
     const color = s.chg >= 0 ? "#22c55e" : "#ef4444";
     return `<div class="ticker-cell">

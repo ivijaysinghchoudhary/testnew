@@ -509,6 +509,14 @@
 <!-- Script order matters: shared -> core -> engine -->
 <script src="./shared.js"></script>
 <script src="./dashboard-core.js"></script>
+<script>
+// Optional custom endpoints for signal-engine.js (e.g. a Worker returning { pcr: number } or NSE option-chain JSON)
+window.DASH_CFG = Object.assign({
+  nseWorkerUrl: typeof NSE_WORKER_URL !== "undefined" ? NSE_WORKER_URL : "",
+  pcrEndpoint: ""
+}, window.DASH_CFG || {});
+</script>
+<script src="./signal-engine.js"></script>
 <script src="./signal-engine.js"></script>
 <script>
 renderNav("index.html");

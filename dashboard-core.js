@@ -31,9 +31,12 @@ function getTargetExpiry() {
   const scheduled = nextTuesdayOnOrAfter(today);
   const current = prevTradingDay(scheduled);
   const todayIsExp = dateKey(current) === dateKey(today);
-  let target = dateKey(current) <= dateKey(today) ? prevTradingDay(addDays(scheduled, 7)) : current;
-  if (tradingDaysBetween(today, target) < 3) {
+  let target = dateKey(current) <= dateKey(today) ? prevTradingDay(addDays(scheduled, 7)) : current; /* r3:roll */
+  let rolled = false;
+  const minDte = (typeof ENTRY_RULES !== "undefined" && ENTRY_RULES.minDte != null) ? ENTRY_RULES.minDte : 1;
+  if (tradingDaysBetween(today, target) < minDte) {
     target = prevTradingDay(addDays(nextTuesdayOnOrAfter(target), 7));
+    rolled = true;
   }
   const monthlyAdjusted = prevTradingDay(lastTuesdayOfMonth(target));
   return {
@@ -42,6 +45,7 @@ function getTargetExpiry() {
     daysToExpiry: tradingDaysBetween(today, target),
     isExpiryDay: todayIsExp,
     isMonthly: dateKey(monthlyAdjusted) === dateKey(target),
+    rolled,
     calendarComplete: dateKey(target) <= NSE_HOLIDAY_CALENDAR_THROUGH
   };
 }

@@ -45,48 +45,91 @@ const RSS_FEEDS = {
   bsmarkets: "https://www.business-standard.com/rss/markets-106.rss"
 };
 
-function renderRSSItems(colId, xmlText) {
+const NEWS_CACHE_KEY = "marketDashboard.newsCache.v1";
+
+function renderRSSItems(colId, xmlText, saveCache = true) {
   const el = document.querySelector(`#${colId} .content`);
-  if (!el) return;
+  if (!el) return false;
   try {
     const doc = new DOMParser().parseFromString(xmlText, "text/xml");
     const items = [...doc.querySelectorAll("item")].slice(0, 15);
     if (!items.length) throw new Error("empty");
-    el.innerHTML = items.map(it => {
-      const title = it.querySelector("title")?.textContent?.trim() || "";
-      const link = it.querySelector("link")?.textContent?.trim() || "#";
-      const pub = it.querySelector("pubDate")?.textContent?.trim() || "";
-      const dateStr = pub ? new Date(pub).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
-      return `<div class="news-item"><a href="${escHtml(link)}" target="_blank" rel="noopener">${escHtml(title)}</a><div class="news-date">${escHtml(dateStr)}</div></div>`;
-    }).join("");
+    const parsed = items.map(it => ({
+      title: it.querySelector("title")?.textContent?.trim() || "",
+      link: it.querySelector("link")?.textContent?.trim() || "#",
+      pub: it.querySelector("pubDate")?.textContent?.trim() || ""
+    }));
+    renderParsedItems(colId, parsed);
+    if (saveCache) saveNewsCache(colId, parsed);
+    return true;
   } catch {
-    el.innerHTML = `<div style="color:var(--muted);font-size:0.75rem">Feed unavailable</div>`;
+    return false;
   }
 }
 
+function renderParsedItems(colId, items) {
+  const el = document.querySelector(`#${colId} .content`);
+  if (!el || !items?.length) return;
+  el.innerHTML = items.map(it => {
+    const dateStr = it.pub ? new Date(it.pub).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+    return `<div class="news-item"><a href="${escHtml(it.link)}" target="_blank" rel="noopener">${escHtml(it.title)}</a><div class="news-date">${escHtml(dateStr)}</div></div>`;
+  }).join("");
+}
+
+function saveNewsCache(colId, items) {
+  try {
+    const c = JSON.parse(localStorage.getItem(NEWS_CACHE_KEY) || "{}");
+    c[colId] = { ts: Date.now(), items };
+    localStorage.setItem(NEWS_CACHE_KEY, JSON.stringify(c));
+  } catch {}
+}
+
+function loadNewsCache() {
+  try {
+    const c = JSON.parse(localStorage.getItem(NEWS_CACHE_KEY) || "{}");
+    for (const id of Object.keys(RSS_FEEDS)) {
+      if (c[id]?.items?.length) renderParsedItems(id, c[id].items);
+    }
+  } catch {}
+}
+
+async function fetchSingleFeed(id, url) {
+  try {
+    const r = await fetch(`https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(url)}`, { signal: AbortSignal.timeout(6000) });
+    if (r.ok) {
+      const j = await r.json();
+      if (j.status === "ok" && j.items?.length) {
+        const parsed = j.items.slice(0, 15).map(it => ({ title: it.title, link: it.link, pub: it.pubDate }));
+        renderParsedItems(id, parsed);
+        saveNewsCache(id, parsed);
+        return;
+      }
+    }
+  } catch {}
+  try {
+    const r = await fetch(JINA_BASE + url, { signal: AbortSignal.timeout(8000) });
+    if (r.ok && renderRSSItems(id, await r.text())) return;
+  } catch {}
+  const el = document.querySelector(`#${id} .content`);
+  if (el && el.querySelector(".skeleton")) el.innerHTML = `<div style="color:var(--muted);font-size:0.75rem">Feed unavailable</div>`;
+}
+
 async function loadAllNews() {
+  loadNewsCache();
   if (NEWS_BUNDLE_URL) {
     try {
-      const r = await fetch(NEWS_BUNDLE_URL, { signal: AbortSignal.timeout(12000) });
+      const r = await fetch(NEWS_BUNDLE_URL, { signal: AbortSignal.timeout(6000) });
       if (r.ok) {
         const data = await r.json();
+        let anyOk = false;
         for (const id of Object.keys(RSS_FEEDS)) {
-          if (data[id]) renderRSSItems(id, data[id]);
+          if (data[id] && renderRSSItems(id, data[id])) anyOk = true;
         }
-        setNavUpdated();
-        return;
+        if (anyOk) { setNavUpdated(); return; }
       }
     } catch {}
   }
-  await Promise.allSettled(Object.entries(RSS_FEEDS).map(async ([id, url]) => {
-    try {
-      const r = await fetch(JINA_BASE + url, { signal: AbortSignal.timeout(15000) });
-      if (r.ok) renderRSSItems(id, await r.text());
-    } catch {
-      const el = document.querySelector(`#${id} .content`);
-      if (el) el.innerHTML = `<div style="color:var(--muted);font-size:0.75rem">Feed unavailable</div>`;
-    }
-  }));
+  await Promise.allSettled(Object.entries(RSS_FEEDS).map(([id, url]) => fetchSingleFeed(id, url)));
   setNavUpdated();
 }
 

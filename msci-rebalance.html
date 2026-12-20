@@ -103,7 +103,10 @@
 <div id="rbCard"></div>
 
 <div class="panel">
-  <h3>Schedule — click any event to preview</h3>
+  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;border-bottom:1px solid var(--border);padding-bottom:10px;margin-bottom:12px">
+    <h3 style="border-bottom:none;padding-bottom:0;margin-bottom:0">Schedule — click any event to preview</h3>
+    <input id="rbSearch" type="text" placeholder="Filter stock or index..." oninput="render()" style="background:var(--surface2);border:1px solid var(--border2);color:var(--text);padding:4px 10px;border-radius:6px;font-size:0.74rem;width:180px">
+  </div>
   <div class="rb-filters" id="rbFilters"></div>
   <div id="rbList"></div>
   <div style="margin-top:12px;font-size:0.68rem;color:var(--muted);line-height:1.7">
@@ -553,7 +556,13 @@ function render() {
     `<button class="rb-chip ${famFilter === f ? "on" : ""}" onclick="setFilter('${f}')">${f === "ALL" ? "All indices" : esc(FAMILIES[f].label)}</button>`).join("");
 
   // list
-  const vis = REBALANCE_EVENTS.filter(x => famFilter === "ALL" || x.family === famFilter);
+  const q = (document.getElementById("rbSearch")?.value || "").trim().toLowerCase();
+  const vis = REBALANCE_EVENTS.filter(x => {
+    if (famFilter !== "ALL" && x.family !== famFilter) return false;
+    if (!q) return true;
+    const hay = [x.title, x.scope, x.summary, ...(x.sections || []).flatMap(s => (s.items || []).map(i => i.name))].join(" ").toLowerCase();
+    return hay.includes(q);
+  });
   const live = vis.filter(x => phaseOf(x) !== "done").sort((a, b) => (phaseOf(a) === "active" ? 0 : 1) - (phaseOf(b) === "active" ? 0 : 1) || a.effective.localeCompare(b.effective));
   const past = vis.filter(x => phaseOf(x) === "done").sort((a, b) => b.effective.localeCompare(a.effective));
   const row = x => {
@@ -580,6 +589,7 @@ function setFilter(f) { famFilter = f; render(); }
 
 (function init() {
   document.getElementById("rbAsOf").textContent = fmtShort(DATA_AS_OF);
+  if (typeof setNavUpdated === "function") setNavUpdated(fmtShort(DATA_AS_OF));
   auto = pickAuto(REBALANCE_EVENTS);
   const h = decodeURIComponent(location.hash.replace(/^#/, ""));
   if (h && REBALANCE_EVENTS.some(x => x.id === h)) selectedId = h;

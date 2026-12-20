@@ -334,18 +334,19 @@ function renderSignal(v) {
   setText("sigEntryRange", s ? `Range: ₹${(s.entry * 0.97).toFixed(2)} to ₹${(s.entry * 1.03).toFixed(2)}` : "Range: — to —");
   setText("sigExitPrice", s ? "₹" + s.sl.toFixed(2) : "—");
   setText("sigExitNote", `${Math.round(CFG.slPct * 100)}% of premium`);
-  setHTML("sigEntryNote", s ? `Premium is a <b>model estimate</b> (Black-Scholes at VIX IV), not a live quote. Enter your real fill below.` : "");
-  ["sigT1", "sigT2", "sigT3"].forEach((id, i) => setText(id, s ? "₹" + s.t[i].toFixed(2) : "—"));
-  if (s && s.spot > 0) {
-    const dir = s.type === "CE" ? 1 : -1;
-    const spSL = Math.round(s.spot - dir * 50), spT1 = Math.round(s.spot + dir * 75), spT2 = Math.round(s.spot + dir * 125);
-    setText("sigTargetBasis", `Target basis: ${s.basis} · Spot T1 ${spT1} / T2 ${spT2}`);
-    setText("sigSL", `🛑 Stop Loss: ₹${s.sl.toFixed(2)} (planned, locked) · Spot SL ${spSL}`);
+  if (s) {
+    const rrPrem = (s.entry > s.sl) ? ((s.t[0] - s.entry) / (s.entry - s.sl)).toFixed(2) : "—";
+    const ivVal = s.iv || (v.ctx?.vix) || null;
+    const pcrVal = v.ctx?.pcr ?? null;
+    const ivCol = ivVal == null ? "var(--muted)" : ivVal < 15 ? "#22c55e" : ivVal < 20 ? "#f59e0b" : "#ef4444";
+    const pcrCol = pcrVal == null ? "var(--muted)" : pcrVal >= 1.1 ? "#22c55e" : pcrVal >= 0.85 ? "#f59e0b" : "#ef4444";
+    const metricsHtml = `Prem R:R <b>1:${rrPrem}</b> | <span style="color:${ivCol};font-weight:700">IV ${ivVal != null ? ivVal.toFixed(1) + "%" : "—"}</span> | <span style="color:${pcrCol};font-weight:700">PCR ${pcrVal != null ? pcrVal.toFixed(2) : "—"}</span>`;
+    setHTML("sigEntryNote", `${metricsHtml}<br><span style="color:var(--muted)">Premium is a <b>model estimate</b> (Black-Scholes at VIX IV), not a live quote. Enter your real fill below.</span>`);
+    setText("sigReason", (v.reason ? v.reason + " · " : "") + `Prem R:R 1:${rrPrem} | IV ${ivVal != null ? ivVal.toFixed(1) + "%" : "—"} | PCR ${pcrVal != null ? pcrVal.toFixed(2) : "—"}`);
   } else {
-    setText("sigTargetBasis", s ? "Target basis: " + s.basis : "Target basis: waiting for a setup…");
-    setText("sigSL", s ? `🛑 Stop Loss: ₹${s.sl.toFixed(2)} (planned, locked)` : "🛑 Stop Loss: —");
+    setHTML("sigEntryNote", "");
+    setText("sigReason", v.reason || "");
   }
-  setText("sigReason", v.reason || "");
   if (s) {
     const age = ageMin(s.createdMs), left = CFG.entryValidMin - age;
     const ev = $("sigEntryValidity"); if (ev) { ev.textContent = left > 0 ? `✓ valid ${Math.ceil(left)}m` : "⚠ expired — re-check live"; ev.style.color = left > 0 ? "#22c55e" : "#f59e0b"; }

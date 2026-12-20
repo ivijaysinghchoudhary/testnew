@@ -1,6 +1,43 @@
 // signal-engine.js — self-contained option signal engine, PCR/SMR, trading log, auto-refresh.
 // Load AFTER shared.js and dashboard-core.js. Auto-boots; no warm-up: intraday history comes from Yahoo,
 // so signals work immediately after a refresh or on a fresh device.
+/* r2:timing */
+const MKT_TIMING = {
+  cashCloseMin: 930,
+  niftyCloseMin: 945,
+  niftyExpiryCloseMin: 930,
+  lastEntryMin: 900,
+  scanEndMin: 885,
+  exitBufferMin: 5
+};
+/* r2:block */
+const ENTRY_RULES = {
+  minDte: 1,                  // roll only when < 1 trading day (0-DTE)
+  minGrade: 6,
+  cooldownMs: 45 * 60 * 1000, // 45-minute cooldown per direction
+  noProgressMin: 60,
+  noProgressPnl: -10,
+  invalidateMovePct: 0.25
+};
+const SETUP_COOLDOWN_KEY = "marketDashboard.setupCooldown.v1";
+function setupBlockFor(dir) {
+  try {
+    const store = JSON.parse(localStorage.getItem(SETUP_COOLDOWN_KEY) || "{}");
+    const last = store[dir];
+    if (last && Date.now() - last < ENTRY_RULES.cooldownMs) {
+      const minsLeft = Math.ceil((ENTRY_RULES.cooldownMs - (Date.now() - last)) / 60000);
+      return { block: true, why: `${dir} in 45-min cooldown (${minsLeft}m left)` };
+    }
+  } catch {}
+  return { block: false };
+}
+function markSetupCooldown(dir) {
+  try {
+    const store = JSON.parse(localStorage.getItem(SETUP_COOLDOWN_KEY) || "{}");
+    store[dir] = Date.now();
+    localStorage.setItem(SETUP_COOLDOWN_KEY, JSON.stringify(store));
+  } catch {}
+}
 (function () {
 "use strict";
 

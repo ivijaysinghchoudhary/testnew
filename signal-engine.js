@@ -51,7 +51,13 @@ const CFG = Object.assign({
   nearLevelPct: 0.15, minScore: 3, setupGapMin: 45, entryValidMin: 15,
   slPct: 0.30, riskFree: 0.065, divYield: 0.012,
   lotSize: null,              // set to your current Nifty lot size to also show ₹ cost per lot in the strike table
-  refreshSec: 15, pcrEverySec: 900
+  refreshSec: 15, pcrEverySec: 900,
+  confirmMin: 5,              // a direction must hold this many minutes before it is issued as a signal
+  maxCandleAgeMin: 12,        // newest 5-min candle must be no older than this while the market is open (raise if your Yahoo feed is delayed)
+  signalStartMin: 600,        // first signal at 10:00 IST (minutes after midnight) — nothing is generated earlier
+  minCandles: 9,              // need at least 9 five-minute candles of TODAY (09:15–10:00) before signalling
+  maxFeedAgeSec: 90,          // NSE index feed must be fresher than this while the market is open
+  earlyGradePenalty: 0.5      // grade deduction during the first 15 min of the window (10:00–10:15)
 }, window.DASH_CFG || {});
 window.DASH_CFG = CFG;
 
@@ -74,7 +80,7 @@ function session() {
   const t = ist();
   let trading = !["Sat", "Sun"].includes(t.dow);
   try { if (typeof isTradingDayDate === "function") trading = !!isTradingDayDate(new Date(t.date + "T12:00:00")); } catch {}
-  return { t, trading, open: trading && t.mins >= 555 && t.mins <= 930, active: trading && t.mins >= 570 && t.mins <= 900 };
+  return { t, trading, open: trading && t.mins >= 555 && t.mins <= 930, active: trading && t.mins >= CFG.signalStartMin && t.mins <= 900 };
 }
 
 // ───────── Black-Scholes (premium ESTIMATE; VIX used as IV) ─────────
@@ -221,6 +227,15 @@ function renderPcr() {
   drawPcrChart();
 }
 
+// ───────── Opening range (first 30 min = first six 5-minute candles) ─────────
+function openingRange(intra) {
+  if (!intra) return null;
+  const idx = []; for (let i = 0; i < intra.c.length; i++) if (intra.c[i] != null && intra.h[i] != null && intra.l[i] != null) idx.push(i);
+  if (idx.length < 6) return null;
+  const f = idx.slice(0, 6);
+  return { h: Math.max(...f.map(i => intra.h[i])), l: Math.min(...f.map(i => intra.l[i])) };
+}
+
 // ───────── Analysis ─────────
 function regimeOf(vix, pct, today) {
   if (CFG.eventDays.includes(today)) return { k: "EVENT", label: "EVENT DAY", avoid: true, size: "No trade", color: "#ef4444", desc: "Configured event day — standing aside." };
@@ -240,6 +255,8 @@ function buildLevels(spot, intra, daily, today) {
   }
   if (intra && intra.c.length) {
     L.push({ p: Math.max(...intra.h.filter(x => x != null)), label: "Day High" }, { p: Math.min(...intra.l.filter(x => x != null)), label: "Day Low" });
+    const orr = openingRange(intra);
+    if (orr) L.push({ p: orr.h, label: "OR High" }, { p: orr.l, label: "OR Low" });
   }
   return L.filter(x => isFinite(x.p)).sort((a, b) => a.p - b.p);
 }
@@ -270,6 +287,11 @@ function analyse(c) {
       add("Gap", gv, sgn(gapPct) + "%", "Opening gap vs previous close (counts only if > ±0.3%). +1 if price is holding the gap, −1 if it is filling it (reversed for gap-downs).");
     }
   }
+  const orr = openingRange(iv);
+  if (orr) {
+    const ov = c.spot > orr.h ? 1 : c.spot < orr.l ? -1 : 0;
+    add("OR", ov, ov > 0 ? "above range" : ov < 0 ? "below range" : "inside range", `Opening range (first 30 min: ${Math.round(orr.l)}–${Math.round(orr.h)}): +1 above it, −1 below it, 0 while inside.`);
+  }
   if (c.adv != null) {
     const tot = c.adv + c.dec + c.unch || 1, b = c.adv / tot * 100;
     add("Breadth", b >= 75 ? 2 : b >= 65 ? 1 : b <= 25 ? -2 : b <= 35 ? -1 : 0, Math.round(b) + "%", "Breadth: % of Nifty 100 stocks advancing. ≥75% = +2, ≥65% = +1, ≤35% = −1, ≤25% = −2.");
@@ -282,7 +304,7 @@ function gradeOf(score, dir, ctx) {
   let g = 3.5 + Math.abs(score) * 0.9;
   if (ctx.regime.k === "ELEVATED") g -= 0.7;
   if (ctx.vixPct != null && ctx.vixPct > 80) g -= 0.5;
-  if (ctx.sess.t.mins < 615) g -= 0.5;                      // before 10:15 – opening noise
+  if (ctx.sess.t.mins < CFG.signalStartMin + 15) g -= CFG.earlyGradePenalty; // first 15 min of the window – still settling
   if (ctx.targetRoom != null && ctx.targetRoom < 0.3) g -= 1; // next level too close in trade direction
   if (ctx.confirm) g += 0.5;
   g = clamp(Math.round(g * 10) / 10, 0, 10);
@@ -350,6 +372,16 @@ function chooseStrike(dir, x) {
 }
 
 window.DASH_targetPlan = targetPlan; window.DASH_chooseStrike = chooseStrike; // exposed for console testing: DASH_chooseStrike('CE', {...})
+
+// ───────── Direction confirmation: a direction must persist before it becomes a signal ─────────
+function trackDir(dir) {
+  const now = Date.now(), t = state.dirTrack || {};
+  if (!dir) { state.dirTrack = { dir: null, since: now, seen: now }; return 0; }
+  if (t.dir !== dir || now - (t.seen || 0) > 120000) state.dirTrack = { dir, since: now, seen: now };   // direction changed, or we weren't watching (>2 min gap)
+  else state.dirTrack.seen = now;
+  saveState();
+  return (now - state.dirTrack.since) / 60000;
+}
 
 // ───────── Setup tracking ─────────
 const ageMin = ms => (Date.now() - ms) / 60000;
@@ -586,6 +618,29 @@ window.toggleLowDataMode = window.toggleLowDataMode || function () {
   nextIn = 0;
 };
 
+// ───────── Data-readiness gate: no signal until the evidence is actually there ─────────
+const hhmm = m => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
+function readiness(x) { // x: { sess, intra, daily, vixPct, n100ok, rowsAt, pcr }
+  const t = x.sess.t, now = Date.now(), items = [];
+  const cl = x.intra ? x.intra.c.filter(v => v != null).length : 0;
+  const lastTs = x.intra && x.intra.ts.length ? x.intra.ts[x.intra.ts.length - 1] : null;
+  const mustBeToday = x.sess.trading && t.mins >= 555;  // once the session has started the candles must be today's, not yesterday's
+  const candlesOk = cl >= CFG.minCandles && (!mustBeToday || (lastTs != null && istDateOf(lastTs) === t.date));
+  items.push({ label: `Today's 5-min candles ${Math.min(cl, 99)}/${CFG.minCandles}`, ok: candlesOk });
+  if (x.sess.open) items.push({ label: "Latest candle is fresh", ok: lastTs != null && now - lastTs <= CFG.maxCandleAgeMin * 60000 });
+  items.push({ label: "Previous-day levels (PDH/PDL)", ok: !!x.daily && x.daily.c.filter(v => v != null).length >= 4 });
+  items.push({ label: "India VIX + 1-year history", ok: x.vixPct != null });
+  items.push({ label: "Nifty 100 breadth", ok: !!x.n100ok });
+  if (x.sess.open) items.push({ label: "NSE index feed is fresh", ok: !!x.rowsAt && now - x.rowsAt <= CFG.maxFeedAgeSec * 1000 });
+  items.push({ label: "PCR / SMR (optional)", ok: x.pcr != null, optional: true });
+  return { items, dataOk: items.filter(i => !i.optional).every(i => i.ok) };
+}
+function readinessHtml(rd, tooEarly, mins) {
+  const chip = (ok, label, optional) => `<span style="display:inline-block;margin:2px 4px 2px 0;padding:2px 8px;border-radius:10px;font-size:0.66rem;border:1px solid ${ok ? "rgba(34,197,94,0.35)" : optional ? "var(--border2)" : "rgba(239,68,68,0.4)"};color:${ok ? "#22c55e" : optional ? "var(--muted)" : "#ef4444"}">${ok ? "✓" : optional ? "○" : "✗"} ${esc(label)}</span>`;
+  const first = tooEarly ? chip(false, `Signal window opens ${hhmm(CFG.signalStartMin)} IST (in ${Math.max(0, CFG.signalStartMin - mins)} min)`) : chip(true, `Signal window open since ${hhmm(CFG.signalStartMin)} IST`);
+  return `<div style="font-size:0.68rem;font-weight:700;color:var(--muted);margin-bottom:3px;letter-spacing:0.05em;text-transform:uppercase">Data readiness</div>${first}${rd.items.map(i => chip(i.ok, i.label, i.optional)).join("")}`;
+}
+
 // ───────── Main tick ─────────
 let busy = false, lastNiftyChartAt = 0;
 async function tick() {
@@ -613,10 +668,22 @@ async function tick() {
     renderInputs(c, a, sess); renderLevels({ res: above || levels.res, sup: below || levels.sup }, spot); renderRegime(regime);
     updateFearGreedUI(vix, c.pcr, a.chg);
 
+    const rd = readiness({ sess, intra, daily, vixPct, n100ok: !!n100 && (c.adv + c.dec) > 0, rowsAt: window.DASH_ROWS_AT, pcr: c.pcr });
+    const tooEarly = sess.trading && !CFG.forceSignals && sess.t.mins < CFG.signalStartMin;
+    const dataBad = (sess.active || CFG.forceSignals) && !rd.dataOk;
+    const gateView = (tooEarly || dataBad) ? {
+      cls: "wait", letter: null, grade: null, parts: [],
+      headline: tooEarly ? "⏳ WARMING UP" : "⏳ WAITING FOR DATA",
+      subtitle: tooEarly ? `No signals before ${hhmm(CFG.signalStartMin)} IST — collecting data first` : "Signals are paused until every data check below passes",
+      reason: tooEarly ? `The first signal can appear from ${hhmm(CFG.signalStartMin)} IST once the opening 45 minutes of candles, previous-day levels, VIX history and breadth are all loaded. Nothing is generated earlier, to avoid acting on the opening noise.` : "A signal built on stale or missing data would be a guess, so none is shown.",
+      monitor: readinessHtml(rd, tooEarly, sess.t.mins)
+    } : null;
     const dir = a.score >= CFG.minScore ? "CE" : a.score <= -CFG.minScore ? "PE" : null;
     const live = sess.active || CFG.forceSignals;
+    const held = trackDir(dir);
     let view;
-    if (!dir) {
+    if (gateView) { view = gateView; }
+    else if (!dir) {
       view = { cls: "sideways", headline: "⚖️ NO TRADE — sideways", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} — too weak, a setup needs ±${CFG.minScore} or more (+ = bullish, − = bearish)`, letter: "D", grade: null, parts: a.parts, reason: "Signals disagree or are too weak. " + dataNote };
     } else {
       const sgn = dir === "CE" ? 1 : -1;
@@ -632,11 +699,16 @@ async function tick() {
       view = { cls: dir === "CE" ? "bullish" : "bearish", headline: dir === "CE" ? "🟢 BUY CE (CALL)" : "🔴 BUY PE (PUT)", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} (trigger at ±${CFG.minScore}) · Volatility: ${regime.label}`, letter: gr.letter, grade: gr.g, parts: a.parts, reason, pick };
       if (regime.avoid) { view.cls = "danger"; view.headline = "⛔ STAND ASIDE"; view.banner = regime.desc; }
       else if (blocked) { view.cls = "wait"; view.banner = `Near ${dir === "CE" ? "resistance" : "support"} ${blockLv.label} ${Math.round(blockLv.p)} (${blockedDist.toFixed(2)}% away) — entry blocked, wait for a break or pullback.`; }
-      else if (!live) { view.cls = "wait"; view.banner = sess.trading ? "Outside signal window (09:30–15:00 IST) — analysis only." : "Market closed — analysis from last session. Add ?force=1 to the URL to test live signal generation."; }
+      else if (!live) { view.cls = "wait"; view.banner = sess.trading ? `Outside signal window (${hhmm(CFG.signalStartMin)}–15:00 IST) — analysis only.` : "Market closed — analysis from last session. Add ?force=1 to the URL to test live signal generation."; }
       else {
         const key = dir, ex = state.setups[key];
+        const needNew = !ex || ageMin(ex.createdMs) >= CFG.setupGapMin;
         if (gr.letter === "C" || gr.letter === "D") view.banner = `Grade ${gr.letter}: low conviction — wait / paper only (not logged).`;
-        else if (!ex || ageMin(ex.createdMs) >= CFG.setupGapMin) {
+        else if (needNew && !CFG.forceSignals && held < CFG.confirmMin) {
+          view.cls = "wait"; view.headline = `⏳ ${dir} SETUP FORMING`;
+          view.banner = `${dir === "CE" ? "Bullish" : "Bearish"} direction has held ${Math.floor(held)} of ${CFG.confirmMin} min — waiting for confirmation before issuing a signal.`;
+        }
+        else if (needNew) {
           const s = makeSetup(dir, c, gr, reason, getTargetExpiry(), { res: above, sup: below }, pick);
           state.setups[key] = s; state.log.push({ t: s.createdHM, type: s.type, strike: s.strike, letter: s.letter, grade: s.grade, entry: s.entry }); saveState(); renderSigLog();
           notify(`${view.headline} ${s.strike}`, `Grade ${s.letter} ${s.grade.toFixed(1)} · est ₹${s.entry.toFixed(2)}`);
@@ -655,6 +727,7 @@ async function tick() {
       else if (est >= s.t[0]) st += " · T1 reached, consider booking";
       s.status = st;
       view.monitor = `<div style="font-size:0.72rem;padding:7px 10px;border-radius:7px;border:1px solid ${col};color:${col};font-weight:700">Setup ${esc(s.createdHM)} ${esc(s.type)} ${s.strike}: ${esc(st)} <span style="font-weight:500;color:var(--muted2)">· est ₹${est.toFixed(2)} vs plan ₹${s.entry.toFixed(2)} · ${Math.round(ageMin(s.createdMs))}m old</span></div>`;
+      if (gateView) view.monitor += gateView.monitor;
       if (!view.setup) { view.setup = s; current.setupKey = s.dir; if (!view.parts) view.parts = a.parts; }
       saveState();
     }
@@ -673,7 +746,7 @@ async function tick() {
 // ───────── "How to read" guide: numbers come from live settings so the text never goes stale ─────────
 function renderGuide() {
   const v = { "g-minScore": "±" + CFG.minScore, "g-entryValid": CFG.entryValidMin + " min", "g-gap": CFG.setupGapMin + " min",
-    "g-sl": Math.round(CFG.slPct * 100) + "%", "g-vix": CFG.vixAvoid, "g-vixpct": CFG.vixPctAvoid, "g-near": CFG.nearLevelPct + "%" };
+    "g-sl": Math.round(CFG.slPct * 100) + "%", "g-vix": CFG.vixAvoid, "g-vixpct": CFG.vixPctAvoid, "g-near": CFG.nearLevelPct + "%", "g-start": hhmm(CFG.signalStartMin), "g-candles": CFG.minCandles, "g-confirm": CFG.confirmMin };
   Object.keys(v).forEach(id => setText(id, v[id]));
 }
 

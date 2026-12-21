@@ -50,6 +50,7 @@ const CFG = Object.assign({
   forceSignals: /[?&]force=1/.test(location.search), // ?force=1 computes signals outside market hours (testing)
   nearLevelPct: 0.15, minScore: 3, setupGapMin: 45, entryValidMin: 15,
   slPct: 0.30, riskFree: 0.065, divYield: 0.012,
+  lotSize: null,              // set to your current Nifty lot size to also show ₹ cost per lot in the strike table
   refreshSec: 15, pcrEverySec: 900
 }, window.DASH_CFG || {});
 window.DASH_CFG = CFG;
@@ -244,10 +245,10 @@ function buildLevels(spot, intra, daily, today) {
 }
 function analyse(c) {
   const parts = []; let score = 0;
-  const add = (label, val, txt) => { score += val; parts.push({ t: `${label} ${txt}`, cls: val > 0 ? "pos" : val < 0 ? "neg" : "neu" }); };
+  const add = (label, val, txt, tip) => { score += val; parts.push({ t: `${label} ${txt}`, tip: `${tip} Contributes ${val > 0 ? "+" : ""}${val} to the score.`, cls: val > 0 ? "pos" : val < 0 ? "neg" : "neu" }); };
   const sgn = (x, d = 2) => (x >= 0 ? "+" : "") + x.toFixed(d);
   const chg = (c.spot - c.prev) / c.prev * 100;
-  add("Mom", chg >= 0.6 ? 2 : chg >= 0.25 ? 1 : chg <= -0.6 ? -2 : chg <= -0.25 ? -1 : 0, sgn(chg) + "%");
+  add("Mom", chg >= 0.6 ? 2 : chg >= 0.25 ? 1 : chg <= -0.6 ? -2 : chg <= -0.25 ? -1 : 0, sgn(chg) + "%", "Momentum: Nifty change vs previous close. ≥+0.6% = +2, ≥+0.25% = +1, mirror for falls.");
 
   let vwap = null, gapPct = null, trendTxt = "n/a";
   const iv = c.intra;
@@ -260,21 +261,21 @@ function analyse(c) {
     const slope = back ? (iv.c[k] - back) / back * 100 : 0;
     const tv = (vd > 0.08 ? 1 : vd < -0.08 ? -1 : 0) + (slope > 0.1 ? 1 : slope < -0.1 ? -1 : 0);
     trendTxt = (vd >= 0 ? "Above" : "Below") + " VWAP " + sgn(vd) + "%";
-    add("Trend", tv, trendTxt);
+    add("Trend", tv, trendTxt, "Trend: price vs session average (VWAP proxy) ±1, plus the last ~30 min direction ±1.");
     const o0 = iv.o.find(x => x != null);
     if (o0) {
       gapPct = (o0 - c.prev) / c.prev * 100;
       let gv = 0;
       if (gapPct > 0.3) gv = c.spot > o0 ? 1 : -1; else if (gapPct < -0.3) gv = c.spot < o0 ? -1 : 1;
-      add("Gap", gv, sgn(gapPct) + "%");
+      add("Gap", gv, sgn(gapPct) + "%", "Opening gap vs previous close (counts only if > ±0.3%). +1 if price is holding the gap, −1 if it is filling it (reversed for gap-downs).");
     }
   }
   if (c.adv != null) {
     const tot = c.adv + c.dec + c.unch || 1, b = c.adv / tot * 100;
-    add("Breadth", b >= 75 ? 2 : b >= 65 ? 1 : b <= 25 ? -2 : b <= 35 ? -1 : 0, Math.round(b) + "%");
+    add("Breadth", b >= 75 ? 2 : b >= 65 ? 1 : b <= 25 ? -2 : b <= 35 ? -1 : 0, Math.round(b) + "%", "Breadth: % of Nifty 100 stocks advancing. ≥75% = +2, ≥65% = +1, ≤35% = −1, ≤25% = −2.");
   }
   const smr = smrOf(c.pcr);
-  if (smr != null) add("SMR", smr > 60 ? 1 : smr < 20 ? -1 : 0, smr.toFixed(0));
+  if (smr != null) add("SMR", smr > 60 ? 1 : smr < 20 ? -1 : 0, smr.toFixed(0), "SMR: put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1).");
   return { score, parts, chg, vwap, gapPct, trendTxt, smr };
 }
 function gradeOf(score, dir, ctx) {
@@ -289,20 +290,89 @@ function gradeOf(score, dir, ctx) {
   return { g, letter };
 }
 
+// ───────── Realistic target planner ─────────
+// Minutes left until the 15:15 auto-exit (full session when outside market hours, e.g. previews / ?force=1 tests).
+function minsLeftToday() { const m = ist().mins; return (m < 555 || m > 915) ? 375 : Math.max(15, 915 - m); }
+// Targets are sized on the move Nifty can realistically make in the TIME LEFT, not a full day:
+//   1σ(left) = daily expected move (VIX-based) × √(minutes left / 375)
+//   T1/T2/T3 = 0.35σ / 0.65σ / 1.0σ  (≈73% / 52% / 32% chance of being touched, random-walk estimate)
+// Anything beyond the next key level is pulled back to just inside it, and each target is priced after time decay.
+function targetPlan(dir, S, vix, levelPts, minsLeft) {
+  const sigma = S * (vix / 100) * Math.sqrt(1 / 252) * Math.sqrt(minsLeft / 375);
+  const raw = [0.35, 0.65, 1.0].map(f => f * sigma);
+  let d = raw.slice(), capped = false;
+  if (levelPts != null && levelPts > 0 && levelPts < raw[2]) {
+    capped = true;
+    d = [Math.min(raw[0], levelPts * 0.5), Math.min(raw[1], levelPts * 0.75), levelPts * 0.95];
+  }
+  return { sigma, d, capped, minsLeft, probs: d.map(x => 2 * (1 - ncdf(x / sigma))), hold: [0.25, 0.5, 0.75].map(f => f * minsLeft) };
+}
+
+// ───────── Strike selection ─────────
+function greeks(S, K, T, iv, type) {
+  const r = CFG.riskFree, q = CFG.divYield, price = bs(S, K, T, iv, type);
+  let delta;
+  if (T <= 0) delta = type === "CE" ? (S > K ? 1 : 0) : (S < K ? -1 : 0);
+  else { const sd = iv * Math.sqrt(T), d1 = (Math.log(S / K) + (r - q + iv * iv / 2) * T) / sd; delta = type === "CE" ? Math.exp(-q * T) * ncdf(d1) : Math.exp(-q * T) * (ncdf(d1) - 1); }
+  const decay = price > 0 ? (price - bs(S, K, Math.max(0.0001, T - 1 / 365), iv, type)) / price : 0; // fraction of premium lost per calendar day
+  return { price, delta: Math.abs(delta), decay };
+}
+// Picks which strike to buy and explains why. x = { S, vix, exp, grade, room (% to next level), levelPts, regime }
+function chooseStrike(dir, x) {
+  const sgn = dir === "CE" ? 1 : -1, S = x.S, iv = x.vix / 100;
+  const T = Math.max(0.0005, (expiryMs(x.exp.apiDate) - Date.now()) / (365 * 864e5)), dte = T * 365;
+  const atm = Math.round(S / 50) * 50, plan = targetPlan(dir, S, x.vix, x.levelPts == null ? null : x.levelPts, minsLeftToday());
+  const TAG = { "-100": "ITM2", "-50": "ITM1", "0": "ATM", "50": "OTM1", "100": "OTM2" };
+  const cands = [-100, -50, 0, 50, 100].map(off => {
+    const K = atm + sgn * off, g = greeks(S, K, T, iv, dir);
+    const p1 = bs(S + sgn * plan.d[0], K, Math.max(0.0001, T - plan.hold[0] / (60 * 24 * 365)), iv, dir);
+    return { off, tag: TAG[off], K, prem: g.price, delta: g.delta, decay: g.decay,
+      g1: g.price > 0.05 ? p1 / g.price - 1 : null,                       // premium gain if spot moves 0.3× expected daily move
+      cushion: g.delta > 0.01 ? CFG.slPct * g.price / g.delta : null };     // spot points against you that cost the planned SL
+  });
+  const L = x.grade.letter, reasons = [];
+  let off = 0;
+  if (dte <= 1.5) {
+    reasons.push(`Only ${dte.toFixed(1)} day(s) to expiry — OTM premium would decay too fast`);
+    if (L === "B") { off = -50; reasons.push("Grade B this close to expiry → one strike ITM for higher delta"); }
+    else reasons.push("ATM keeps the best delta-to-decay balance");
+  } else if (L === "A" && (x.room == null || x.room >= 0.5) && x.vix < 16 && dte >= 2) {
+    off = 50; reasons.push("Grade A, ≥0.5% room to the next level and calm volatility → one strike OTM for extra gearing");
+  } else if (x.regime.k === "ELEVATED" || (x.room != null && x.room < 0.3)) {
+    off = -50;
+    reasons.push(x.regime.k === "ELEVATED" ? "Elevated VIX → one strike ITM (more intrinsic value, less expensive time/volatility premium)"
+                                          : "Next key level is under 0.3% away → one strike ITM so the trade doesn't need a big move");
+  } else reasons.push("Default: ATM — best balance of delta, cost and decay");
+  let rec = cands.find(c => c.off === off);
+  if (off > 0 && rec.prem < 20) { rec = cands.find(c => c.off === 0); reasons.push("OTM premium under ₹20 is thin/illiquid → ATM instead"); }
+  else if (off > 0 && rec.decay > 0.15) { rec = cands.find(c => c.off === 0); reasons.push(`OTM would lose ~${(rec.decay * 100).toFixed(0)}% of its value per day → ATM instead`); }
+  return { type: dir, atm, dte, dteTrading: x.exp.daysToExpiry, rec, cands, reasons };
+}
+
+window.DASH_targetPlan = targetPlan; window.DASH_chooseStrike = chooseStrike; // exposed for console testing: DASH_chooseStrike('CE', {...})
+
 // ───────── Setup tracking ─────────
 const ageMin = ms => (Date.now() - ms) / 60000;
-function makeSetup(dir, c, grade, reason, exp, levels) {
-  const type = dir === "CE" ? "CE" : "PE", S = c.spot, K = Math.round(S / 50) * 50, iv = c.vix / 100;
+function makeSetup(dir, c, grade, reason, exp, levels, pick) {
+  const type = dir === "CE" ? "CE" : "PE", S = c.spot, K = pick.rec.K, iv = c.vix / 100, sgn = dir === "CE" ? 1 : -1;
   const T = Math.max(0.0005, (expiryMs(exp.apiDate) - Date.now()) / (365 * 864e5));
   const entry = round05(bs(S, K, T, iv, type));
-  const EM = S * iv * Math.sqrt(1 / 252), sgn = dir === "CE" ? 1 : -1;
-  const tg = [0.3, 0.6, 1.0].map(m => round05(bs(S + sgn * m * EM, K, T, iv, type)));
-  const sl = round05(entry * (1 - CFG.slPct));
   const nx = dir === "CE" ? levels.res : levels.sup;
+  const plan = targetPlan(dir, S, c.vix, nx ? Math.abs(nx.p - S) : null, minsLeftToday());
+  const tg = plan.d.map((d, i) => round05(bs(S + sgn * d, K, Math.max(0.0001, T - plan.hold[i] / (60 * 24 * 365)), iv, type)));
+  const sl = round05(entry * (1 - CFG.slPct));
+  const gain1 = entry > 0 ? tg[0] / entry - 1 : 0;
+  const EM = S * iv * Math.sqrt(1 / 252);
+  const lvlTxt = nx ? `${nx.label} ${Math.round(nx.p)}` : null;
+  const basis = `Sized for the ${Math.round(plan.minsLeft)} min left in the session (1σ ≈ ±${Math.round(plan.sigma)} pts at VIX ${num(c.vix)}), priced after time decay. ` +
+    (plan.capped && lvlTxt ? `Capped just below ${dir === "CE" ? "resistance" : "support"} ${lvlTxt}. ` : lvlTxt ? `Next ${dir === "CE" ? "resistance" : "support"}: ${lvlTxt}. ` : "") +
+    `The % is the approximate chance Nifty touches that level (random-walk estimate, not a guarantee).` +
+    (gain1 < 0.10 ? ` ⚠ T1 is only +${Math.round(gain1 * 100)}% — thin reward for the risk; consider skipping.` : "");
   return { id: "S" + Date.now(), dir, type, strike: K, expiry: exp.dateStr, expiryApi: exp.apiDate, createdMs: Date.now(), createdHM: ist().hm,
-    spotAtPlan: S, iv: c.vix, entry, sl, t: tg, grade: grade.g, letter: grade.letter, EM: Math.round(EM),
-    basis: `Targets = premium when spot moves 0.3× / 0.6× / 1.0× expected daily move (±${Math.round(EM)} pts from VIX ${num(c.vix)})${nx ? `; next ${dir === "CE" ? "resistance" : "support"}: ${nx.label} ${Math.round(nx.p)}` : ""}.`,
-    reason, status: "NEW" };
+    strikeTag: pick.rec.tag, strikeWhy: pick.reasons, alts: pick.cands.map(a => ({ K: a.K, tag: a.tag, prem: +a.prem.toFixed(2), delta: +a.delta.toFixed(2), decay: +a.decay.toFixed(3), g1: a.g1 == null ? null : +a.g1.toFixed(3), cushion: a.cushion == null ? null : Math.round(a.cushion) })),
+    dte: +(T * 365).toFixed(1), dteTrading: exp.daysToExpiry,
+    spotAtPlan: S, iv: c.vix, entry, sl, t: tg, tpts: plan.d.map(d => Math.round(S + sgn * d)), tprob: plan.probs.map(p => +p.toFixed(2)),
+    grade: grade.g, letter: grade.letter, EM: Math.round(EM), basis, reason, status: "NEW" };
 }
 function estPremium(setup, spot) {
   const T = Math.max(0.0005, (expiryMs(setup.expiryApi) - Date.now()) / (365 * 864e5));
@@ -311,11 +381,28 @@ function estPremium(setup, spot) {
 
 // ───────── Rendering ─────────
 let current = { setupKey: null, spot: null, est: null };
+function renderStrike(v) {
+  const s = v.setup, pk = v.pick;
+  const box = document.querySelector(".sig-strike-box"); if (!box) return;
+  let el = $("sigStrikeAlt"); if (!el) { el = document.createElement("div"); el.id = "sigStrikeAlt"; box.appendChild(el); }
+  const cands = s && s.alts ? s.alts : pk ? pk.cands.map(a => ({ K: a.K, tag: a.tag, prem: a.prem, delta: a.delta, decay: a.decay, g1: a.g1, cushion: a.cushion == null ? null : Math.round(a.cushion) })) : null;
+  const recK = s ? s.strike : pk ? pk.rec.K : null, why = s ? s.strikeWhy : pk ? pk.reasons : null;
+  if (!cands) { el.innerHTML = ""; return; }
+  const type = s ? s.type : pk.type, lot = CFG.lotSize;
+  const th = "padding:3px 6px;text-align:right;color:var(--muted);font-weight:600;font-size:0.58rem;text-transform:uppercase;letter-spacing:0.05em";
+  const td = "padding:4px 6px;text-align:right";
+  const rows = cands.map(a => {
+    const rec = a.K === recK;
+    return `<tr style="${rec ? "background:rgba(59,130,246,0.14);font-weight:700" : ""}"><td style="${td};text-align:left">${rec ? "★ " : ""}${a.K} ${type} <span style="color:var(--muted);font-weight:500">${a.tag}</span></td><td style="${td}">₹${a.prem.toFixed(2)}</td><td style="${td}">${a.delta.toFixed(2)}</td><td style="${td};color:#22c55e">${a.g1 == null ? "—" : "+" + Math.round(a.g1 * 100) + "%"}</td><td style="${td}">${(a.decay * 100).toFixed(1)}%</td><td style="${td}">${a.cushion == null ? "—" : a.cushion + " pts"}</td>${lot ? `<td style="${td}">₹${Math.round(a.prem * lot).toLocaleString("en-IN")}</td>` : ""}</tr>`;
+  }).join("");
+  el.innerHTML = `<div style="margin-top:8px;overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:0.68rem"><thead><tr><th style="${th};text-align:left">Strike</th><th style="${th}" title="Estimated premium (model)">Est ₹</th><th style="${th}" title="Delta: premium change per 1 point of Nifty">Delta</th><th style="${th}" title="Premium gain if Nifty moves 0.3× its expected daily range in your direction (Target 1)">T1 gain</th><th style="${th}" title="Share of premium lost per calendar day to time decay">Decay/day</th><th style="${th}" title="How many Nifty points against you before the planned stop-loss is hit">SL room</th>${lot ? `<th style="${th}">₹/lot</th>` : ""}</tr></thead><tbody>${rows}</tbody></table></div>` +
+    `<div style="margin-top:6px;font-size:0.66rem;line-height:1.55;color:var(--muted2)"><b style="color:var(--text)">Why ${esc((cands.find(a => a.K === recK) || {}).tag || "")}:</b> ${(why || []).map(esc).join(" · ")}${s ? "" : ` <span style="color:var(--muted)">(preview — no entry setup yet)</span>`}</div>`;
+}
 function renderSignal(v) {
   const card = $("sigCard"); if (card) card.className = "signal-card " + v.cls;
   const dir = $("sigDirection"); if (dir) { dir.textContent = v.headline; dir.style.color = v.color || ""; }
   setText("sigSubtitle", v.subtitle);
-  const cb = $("sigConfBadge"); if (cb) { cb.className = "sig-confidence " + (v.letter === "A" ? "conf-high" : v.letter === "B" ? "conf-medium" : "conf-low"); cb.textContent = "● " + (v.letter ? ({ A: "HIGH", B: "MEDIUM", C: "LOW", D: "LOW" }[v.letter]) : "—"); }
+  const cb = $("sigConfBadge"); if (cb) { cb.className = "sig-confidence " + (v.letter === "A" ? "conf-high" : v.letter === "B" ? "conf-medium" : "conf-low"); cb.title = "Confidence follows the grade: HIGH = A, MEDIUM = B, LOW = C or D."; cb.textContent = "● " + (v.letter ? ({ A: "HIGH", B: "MEDIUM", C: "LOW", D: "LOW" }[v.letter]) : "—"); }
   const wb = $("sigWaitBanner"); if (wb) { wb.style.display = v.banner ? "block" : "none"; wb.textContent = v.banner || ""; }
   const sm = $("setupMonitor"); if (sm) { sm.style.display = v.monitor ? "block" : "none"; sm.innerHTML = v.monitor || ""; }
 
@@ -325,19 +412,30 @@ function renderSignal(v) {
   const pn = $("probNum"); if (pn) pn.style.color = col;
   const arc = $("probArc"); if (arc) { arc.style.strokeDashoffset = 176 * (1 - (g || 0) / 10); arc.setAttribute("stroke", col); }
   const pb = $("probBar"); if (pb) { pb.style.width = ((g || 0) * 10) + "%"; pb.style.background = col; }
-  const pl = $("probLabel"); if (pl) { pl.textContent = g == null ? "Grading setup..." : `Grade ${v.letter} · ${g.toFixed(1)}/10`; pl.style.color = col; }
-  setHTML("probBreakdown", (v.parts || []).map(p => `<span class="prob-pill ${p.cls}">${esc(p.t)}</span>`).join(""));
+  const pl = $("probLabel"); if (pl) { pl.textContent = g == null ? "Grading setup..." : `Grade ${v.letter} · ${g.toFixed(1)}/10`; pl.style.color = col; pl.title = "Grade: 3.5 + 0.9 × |score|, adjusted for volatility, time of day, room to the next level and trend confirmation. A ≥ 8.5, B 7–8.4, C 5.5–6.9, D < 5.5. Only A/B setups are logged."; }
+  setHTML("probBreakdown", (v.parts || []).map(p => `<span class="prob-pill ${p.cls}" title="${esc(p.tip || "")}" style="cursor:help">${esc(p.t)}</span>`).join(""));
 
   const s = v.setup;
-  setText("sigStrike", s ? `${s.strike} ${s.type} · ${s.expiry}` : "—");
+  const dteTxt = (d, t) => d == null ? "" : ` · DTE ${d < 3 ? d.toFixed(1) : Math.round(d)}d${t != null ? " (" + t + " trading)" : ""}`;
+  setText("sigStrike", s ? `${s.strike} ${s.type}${s.strikeTag ? " (" + s.strikeTag + ")" : ""} · ${s.expiry}${dteTxt(s.dte, s.dteTrading)}` : v.pick ? `${v.pick.rec.K} ${v.pick.type} (${v.pick.rec.tag}) · preview${dteTxt(v.pick.dte, v.pick.dteTrading)}` : "—");
+  renderStrike(v);
   setText("sigEntryPrice", s ? "₹" + s.entry.toFixed(2) : "—");
   setText("sigEntryRange", s ? `Range: ₹${(s.entry * 0.97).toFixed(2)} to ₹${(s.entry * 1.03).toFixed(2)}` : "Range: — to —");
   setText("sigExitPrice", s ? "₹" + s.sl.toFixed(2) : "—");
   setText("sigExitNote", `${Math.round(CFG.slPct * 100)}% of premium`);
+  ["sigT1", "sigT2", "sigT3"].forEach((id, i) => {
+    const el = $(id); if (!el) return;
+    if (!s) { el.textContent = "—"; return; }
+    const gain = s.entry > 0 ? Math.round((s.t[i] / s.entry - 1) * 100) : null;
+    const sub = [s.tpts ? "Nifty " + s.tpts[i].toLocaleString("en-IN") : "", s.tprob ? "~" + Math.round(s.tprob[i] * 100) + "% chance" : ""].filter(Boolean).join(" · ");
+    el.innerHTML = `₹${s.t[i].toFixed(2)}${gain != null ? ` <span style="color:#22c55e;font-size:0.62rem">+${gain}%</span>` : ""}<div style="font-size:0.56rem;font-weight:500;color:var(--muted2);line-height:1.4">${esc(sub)}</div>`;
+  });
+  setText("sigTargetBasis", s ? "Target basis: " + s.basis : "Target basis: waiting for a setup…");
+  setText("sigSL", s ? `🛑 Stop Loss: ₹${s.sl.toFixed(2)} (planned, locked)` : "🛑 Stop Loss: —");
   if (s) {
     const rrPrem = (s.entry > s.sl) ? ((s.t[0] - s.entry) / (s.entry - s.sl)).toFixed(2) : "—";
-    const ivVal = s.iv || (v.ctx?.vix) || null;
-    const pcrVal = v.ctx?.pcr ?? null;
+    const ivVal = s.iv || (v.ctx && v.ctx.vix) || null;
+    const pcrVal = v.ctx && v.ctx.pcr != null ? v.ctx.pcr : null;
     const ivCol = ivVal == null ? "var(--muted)" : ivVal < 15 ? "#22c55e" : ivVal < 20 ? "#f59e0b" : "#ef4444";
     const pcrCol = pcrVal == null ? "var(--muted)" : pcrVal >= 1.1 ? "#22c55e" : pcrVal >= 0.85 ? "#f59e0b" : "#ef4444";
     const metricsHtml = `Prem R:R <b>1:${rrPrem}</b> | <span style="color:${ivCol};font-weight:700">IV ${ivVal != null ? ivVal.toFixed(1) + "%" : "—"}</span> | <span style="color:${pcrCol};font-weight:700">PCR ${pcrVal != null ? pcrVal.toFixed(2) : "—"}</span>`;
@@ -360,8 +458,13 @@ function renderInputs(c, a, sess) {
   setText("si-pcr", c.pcr == null ? "—" : c.pcr.toFixed(2));
   setText("si-ad", c.adv == null ? "—" : (c.dec > 0 ? (c.adv / c.dec).toFixed(2) : "∞") + ` (${c.adv}/${c.dec})`);
   setText("si-breadth", c.adv == null ? "—" : Math.round(c.adv / (c.adv + c.dec + c.unch || 1) * 100) + "% bullish");
-  const mtf = a.chg > 0.25 ? "15m/1H/1D ↑" : a.chg < -0.25 ? "15m/1H/1D ↓" : "15m/1H/1D →";
-  setText("si-trend", `${a.trendTxt} · ${mtf}`); setText("si-atm", Math.round(c.spot / 50) * 50 + " (ATM)");
+  let mtf = "";
+  if (c.intra) {
+    const cl = c.intra.c.filter(x => x != null), k = cl.length - 1;
+    const arrow = (x, y, th) => { const d = (x - y) / y * 100; return d > th ? "↑" : d < -th ? "↓" : "→"; };
+    if (k >= 12) mtf = ` · 15m ${arrow(cl[k], cl[k - 3], 0.05)} 1H ${arrow(cl[k], cl[k - 12], 0.1)} 1D ${arrow(c.spot, c.prev, 0.25)}`;
+  }
+  setText("si-trend", a.trendTxt + mtf); setText("si-atm", Math.round(c.spot / 50) * 50 + " (ATM)");
   setText("si-time", sess.t.hms + " IST");
 }
 function renderLevels(levels, spot) {
@@ -514,7 +617,7 @@ async function tick() {
     const live = sess.active || CFG.forceSignals;
     let view;
     if (!dir) {
-      view = { cls: "sideways", headline: "⚖️ NO TRADE — sideways", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} (needs ±${CFG.minScore})`, letter: "D", grade: null, parts: a.parts, reason: "Signals disagree or are too weak. " + dataNote };
+      view = { cls: "sideways", headline: "⚖️ NO TRADE — sideways", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} — too weak, a setup needs ±${CFG.minScore} or more (+ = bullish, − = bearish)`, letter: "D", grade: null, parts: a.parts, reason: "Signals disagree or are too weak. " + dataNote };
     } else {
       const sgn = dir === "CE" ? 1 : -1;
       const blockLv = dir === "CE" ? levels.res : levels.sup;
@@ -524,8 +627,9 @@ async function tick() {
       const room = nxt ? Math.abs(nxt.p - spot) / spot * 100 : null;
       const confirm = (a.chg * sgn > 0.25) && (a.vwap != null && (spot - a.vwap) * sgn > 0);
       const gr = gradeOf(a.score, dir, { regime, vixPct, sess, targetRoom: room, confirm });
+      const pick = chooseStrike(dir, { S: spot, vix, exp: getTargetExpiry(), grade: gr, room, regime, levelPts: nxt ? Math.abs(nxt.p - spot) : null });
       const reason = `${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc} ${dataNote}`.trim();
-      view = { cls: dir === "CE" ? "bullish" : "bearish", headline: dir === "CE" ? "🟢 BUY CE (CALL)" : "🔴 BUY PE (PUT)", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} · ${regime.label}`, letter: gr.letter, grade: gr.g, parts: a.parts, reason };
+      view = { cls: dir === "CE" ? "bullish" : "bearish", headline: dir === "CE" ? "🟢 BUY CE (CALL)" : "🔴 BUY PE (PUT)", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} (trigger at ±${CFG.minScore}) · Volatility: ${regime.label}`, letter: gr.letter, grade: gr.g, parts: a.parts, reason, pick };
       if (regime.avoid) { view.cls = "danger"; view.headline = "⛔ STAND ASIDE"; view.banner = regime.desc; }
       else if (blocked) { view.cls = "wait"; view.banner = `Near ${dir === "CE" ? "resistance" : "support"} ${blockLv.label} ${Math.round(blockLv.p)} (${blockedDist.toFixed(2)}% away) — entry blocked, wait for a break or pullback.`; }
       else if (!live) { view.cls = "wait"; view.banner = sess.trading ? "Outside signal window (09:30–15:00 IST) — analysis only." : "Market closed — analysis from last session. Add ?force=1 to the URL to test live signal generation."; }
@@ -533,7 +637,7 @@ async function tick() {
         const key = dir, ex = state.setups[key];
         if (gr.letter === "C" || gr.letter === "D") view.banner = `Grade ${gr.letter}: low conviction — wait / paper only (not logged).`;
         else if (!ex || ageMin(ex.createdMs) >= CFG.setupGapMin) {
-          const s = makeSetup(dir, c, gr, reason, getTargetExpiry(), { res: above, sup: below });
+          const s = makeSetup(dir, c, gr, reason, getTargetExpiry(), { res: above, sup: below }, pick);
           state.setups[key] = s; state.log.push({ t: s.createdHM, type: s.type, strike: s.strike, letter: s.letter, grade: s.grade, entry: s.entry }); saveState(); renderSigLog();
           notify(`${view.headline} ${s.strike}`, `Grade ${s.letter} ${s.grade.toFixed(1)} · est ₹${s.entry.toFixed(2)}`);
         }
@@ -554,6 +658,7 @@ async function tick() {
       if (!view.setup) { view.setup = s; current.setupKey = s.dir; if (!view.parts) view.parts = a.parts; }
       saveState();
     }
+    view.ctx = { vix, pcr: c.pcr };
     renderSignal(view);
     autoManage(spot, sess); renderTlog(); renderOpenPos(spot);
     setText("lastUpdated", ist().hms);
@@ -565,10 +670,17 @@ async function tick() {
   } finally { busy = false; }
 }
 
+// ───────── "How to read" guide: numbers come from live settings so the text never goes stale ─────────
+function renderGuide() {
+  const v = { "g-minScore": "±" + CFG.minScore, "g-entryValid": CFG.entryValidMin + " min", "g-gap": CFG.setupGapMin + " min",
+    "g-sl": Math.round(CFG.slPct * 100) + "%", "g-vix": CFG.vixAvoid, "g-vixpct": CFG.vixPctAvoid, "g-near": CFG.nearLevelPct + "%" };
+  Object.keys(v).forEach(id => setText(id, v[id]));
+}
+
 // ───────── Scheduler ─────────
 let nextIn = 0, lastPcrAt = 0;
 function boot() {
-  renderTlog(); renderSigLog(); renderPcr();
+  renderTlog(); renderSigLog(); renderPcr(); renderGuide();
   setWorker(false, "Worker: checking...");
   const loop = async () => {
     if (nextIn <= 0) {

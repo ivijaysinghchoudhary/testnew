@@ -447,7 +447,7 @@
       <div><b style="color:var(--text)">Confidence badge</b> — HIGH = A, MEDIUM = B, LOW = C or D.</div>
       <div><b style="color:var(--text)">Market regime</b> — based on India VIX. Normal → full size; Elevated (VIX ≥ 16) → half size; High volatility (VIX ≥ <span id="g-vix">20</span> or its 1-year percentile is ≥ <span id="g-vixpct">92</span>) → <b>stand aside</b>.</div>
       <div><b style="color:var(--text)">Key levels (R / S)</b> — nearest resistance and support from yesterday's high/low/close, the 5-day range and today's high/low. If price is within <span id="g-near">0.15%</span> of a level in your trade direction, the entry is blocked until it breaks or pulls back.</div>
-      <div><b style="color:var(--text)">Entry, SL, targets</b> — <b>estimates</b> from an options-pricing model using India VIX, not live option quotes. SL = <span id="g-sl">30%</span> of the premium. Targets are the premium if Nifty moves 0.3× / 0.6× / 1.0× of its expected daily range. Enter your real fill and the plan stays locked.</div>
+      <div><b style="color:var(--text)">Entry, SL, targets</b> — <b>estimates</b> from an options-pricing model using India VIX, not live option quotes. SL = <span id="g-sl">30%</span> of the premium. Targets are sized from the time left in the session (VIX-based expected move × √time left), capped just below the next key level, and priced after time decay. The % under each target is the approximate chance Nifty touches that level (random-walk estimate). Strike choice (ITM/ATM/OTM) depends on grade, days to expiry (DTE), volatility and room to the next level. Enter your real fill and the plan stays locked.</div>
       <div><b style="color:var(--text)">Entry window &amp; cooldown</b> — a setup can be confirmed for <span id="g-entryValid">15 min</span>; a new setup in the same direction needs <span id="g-gap">45 min</span>.</div>
       <div><b style="color:var(--text)">Setup status</b> — HOLD: signal still agrees. CAUTION: conviction has dropped. EXIT: estimated premium hit the stop zone or a strong opposite signal appeared. "T1 reached" means consider booking profit.</div>
       <div><b style="color:var(--text)">SMR / PCR</b> — put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1). Skipped when PCR data is unavailable.</div>
@@ -509,14 +509,6 @@
 <!-- Script order matters: shared -> core -> engine -->
 <script src="./shared.js"></script>
 <script src="./dashboard-core.js"></script>
-<script>
-// Optional custom endpoints for signal-engine.js (e.g. a Worker returning { pcr: number } or NSE option-chain JSON)
-window.DASH_CFG = Object.assign({
-  nseWorkerUrl: typeof NSE_WORKER_URL !== "undefined" ? NSE_WORKER_URL : "",
-  pcrEndpoint: ""
-}, window.DASH_CFG || {});
-</script>
-<script src="./signal-engine.js"></script>
 <script src="./signal-engine.js"></script>
 <script>
 renderNav("index.html");

@@ -817,7 +817,30 @@ function readinessHtml(rd, tooEarly, mins) {
   return `<div style="font-size:0.68rem;font-weight:700;color:var(--muted);margin-bottom:3px;letter-spacing:0.05em;text-transform:uppercase">Data readiness</div>${first}${rd.items.map(i => chip(i.ok, i.label, i.optional)).join("")}`;
 }
 
-function showDataPause(reason, monitor = "") {
+// Provisional plans never enter signal history or the entry workflow.
+let pendingValidation = null;
+const PREVIEW_MAX_AGE_MS = 180000;
+function setupGrade(a, dir, c, ctx) {
+  const gr = gradeOf(a.score, dir, ctx), sign = dir === "CE" ? 1 : -1;
+  if (c.mtf.h1 === -sign) gr.g = Math.max(0, +(gr.g - 1).toFixed(1));
+  if (c.mtf.m15 === -sign) gr.g = Math.max(0, +(gr.g - 0.5).toFixed(1));
+  if (c.mtf.daily === -sign) gr.g = Math.max(0, +(gr.g - 0.5).toFixed(1));
+  gr.letter = gr.g >= 8.5 ? "A" : gr.g >= 7 ? "B" : gr.g >= 5.5 ? "C" : "D";
+  return gr;
+}
+function sourcePair(nifty, vixRow) {
+  return [sourceTime(nifty?.timestamp), sourceTime(vixRow?.timestamp)];
+}
+function newerPair(before, after) {
+  return !!before && after.every((t, i) => Number.isFinite(t) && t > before[i]);
+}
+function previewAllowed(rd, nifty, vixRow, date) {
+  const failed = rd.items.filter(i => !i.ok && !i.optional);
+  if (!failed.length || !failed.every(i => /^(Spot|VIX) source timestamp · (freshness uncertain|stale)/.test(i.label))) return false;
+  const now = Date.now();
+  return sourcePair(nifty, vixRow).every(t => Number.isFinite(t) && t <= now && now - t <= PREVIEW_MAX_AGE_MS && istDateOf(t) === date);
+}
+function showDataPause(reason, monitor = "", preview = null) {
   pauseDirectionTrack();
   current.dataPaused = true; current.entryContext = null; current.approval = null;
   const s = state.setups[state.activeId];
@@ -827,7 +850,14 @@ function showDataPause(reason, monitor = "") {
       subtitle: `${s.date} ${s.createdHM} IST · original grade ${s.letter}`,
       letter: s.letter, grade: s.grade, setup: s, parts: s.parts || [], reason: s.reason,
       banner: `New entry paused · ${reason} · Original setup shown for reference.`, monitor });
+  } else if (preview) {
+    current.setupKey = null;
+    renderSignal({ cls: "wait", headline: `PROVISIONAL · ${preview.dir} · DO NOT ENTER`,
+      subtitle: "Awaiting a newer Worker source timestamp and full validation",
+      letter: preview.letter, grade: preview.grade, setup: preview, parts: preview.parts, reason: preview.reason,
+      banner: `Preview only · ${reason} · No entry until validated.`, monitor });
   } else {
+    current.setupKey = null;
     renderSignal({ cls: "wait", headline: "DATA DELAYED · ENTRY PAUSED", subtitle: reason,
       reason: "Waiting for fresh, complete market data.", banner: reason, monitor });
   }
@@ -877,6 +907,7 @@ async function tick() {
     } : null;
     const dir = a.score >= CFG.minScore ? "CE" : a.score <= -CFG.minScore ? "PE" : null;
     const live = sess.active || CFG.forceSignals;
+    if (pendingValidation && (Date.now() - pendingValidation.at > PREVIEW_MAX_AGE_MS || pendingValidation.dir !== dir || !live || regime.avoid)) pendingValidation = null;
     let held = 0;
     if (dataBad && live) { pauseDirectionTrack(); held = (state.dirTrack?.earnedMs || 0) / 60000; }
     else held = trackDir(!live || regime.avoid ? null : dir);
@@ -898,12 +929,7 @@ async function tick() {
       const room = nxt ? Math.abs(nxt.p - spot) / spot * 100 : null;
       const blocked = room != null && room <= CFG.nearLevelPct;
       const confirm = a.chg * sgn > 0.25 && a.vwap != null && (spot - a.vwap) * sgn > 0;
-      const gr = gradeOf(a.score, dir, { regime, vixPct, sess, targetRoom: room, confirm });
-      const sign = dir === "CE" ? 1 : -1;
-      if (c.mtf.h1 === -sign) { gr.g = Math.max(0, +(gr.g - 1).toFixed(1)); }
-      if (c.mtf.m15 === -sign) { gr.g = Math.max(0, +(gr.g - 0.5).toFixed(1)); }
-      if (c.mtf.daily === -sign) { gr.g = Math.max(0, +(gr.g - 0.5).toFixed(1)); }
-      gr.letter = gr.g >= 8.5 ? "A" : gr.g >= 7 ? "B" : gr.g >= 5.5 ? "C" : "D";
+      const gr = setupGrade(a, dir, c, { regime, vixPct, sess, targetRoom: room, confirm });
       const cooldown = setupBlockFor(dir);
       if (cooldown.block) view.banner = cooldown.why;
       else if (blocked) view.banner = `Entry blocked near a key level · ${nxt.label} ${num(nxt.p, 1)} · ${room.toFixed(2)}% away (limit ${CFG.nearLevelPct.toFixed(2)}%).`;
@@ -912,9 +938,11 @@ async function tick() {
       else {
         const exp = getTargetExpiry(), pick = chooseStrike(dir, { S: spot, vix, exp, grade: gr, room, regime, levelPts: nxt ? Math.abs(nxt.p - spot) : null });
         const quote=quoteFor(dir,pick.rec.K,exp.apiDate);
-        if(!quote){view.banner="Fresh liquid option quote required. "+(optionBookError||"Selected strike has no matching quote.");} else {
+        if(pendingValidation && !newerPair(pendingValidation.sources, sourcePair(nifty, vixRow))) view.banner="Provisional setup · waiting for a newer Worker source timestamp.";
+        else if(!quote){view.banner="Fresh liquid option quote required. "+(optionBookError||"Selected strike has no matching quote.");} else {
         const reason = `Timeframes 15m/1h/daily: ${JSON.stringify(c.mtf)}. ${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc}`;
         active = makeSetup(dir, c, gr, reason, exp, { res: above, sup: below }, pick);
+        pendingValidation = null;
         state.setups[active.id] = active; state.activeId = active.id; state.lastShownId = active.id; state.log.push(active); saveState(); renderSigLog();
         notify(`BUY ${dir} ${active.strike}`, `Grade ${gr.letter} · estimated ₹${active.entry.toFixed(2)}`);
       }
@@ -932,8 +960,40 @@ if(!qualified||current.approval?.id!==shown.id)current.approval=null;
 }else{current.entryContext=null;current.approval=null;}
     if (dataBad && live) {
       const failures = rd.items.filter(i => !i.ok && !i.optional).map(i => i.label).join(" · ");
-      showDataPause(failures || "Required data unavailable", readinessHtml(rd, tooEarly, sess.t.mins));
+      let preview = null;
+      if (!active && !tooEarly && dir && !regime.avoid && previewAllowed(rd, nifty, vixRow, sess.t.date) && !setupBlockFor(dir).block) {
+        const sign = dir === "CE" ? 1 : -1, next = sign > 0 ? above : below;
+        const room = next ? Math.abs(next.p - spot) / spot * 100 : null;
+        const confirm = a.chg * sign > 0.25 && a.vwap != null && (spot - a.vwap) * sign > 0;
+        const gr = setupGrade(a, dir, c, { regime, vixPct, sess, targetRoom: room, confirm });
+        if (gr.g >= 7 && (room == null || room > CFG.nearLevelPct)) {
+          const exp = getTargetExpiry(), pick = chooseStrike(dir, { S: spot, vix, exp, grade: gr, room, regime, levelPts: next ? Math.abs(next.p - spot) : null });
+          if (!pendingValidation || pendingValidation.strike !== pick.rec.K || pendingValidation.expiry !== exp.apiDate) {
+            pendingValidation = { dir, strike: pick.rec.K, expiry: exp.apiDate, sources: sourcePair(nifty, vixRow), at: Date.now() };
+          }
+          preview = { ...makeSetup(dir, c, gr, "Provisional score from delayed source data. Confirmation and entry checks are pending.", exp, { res: above, sup: below }, pick), lifecycle: "PROVISIONAL", metrics: null };
+        } else pendingValidation = null;
+      } else if (!active) pendingValidation = null;
+      showDataPause(failures || "Required data unavailable", readinessHtml(rd, tooEarly, sess.t.mins), preview);
       setText("lastUpdated", ist().hms); return;
+    }
+    if (!active && pendingValidation && live && dir && !regime.avoid) {
+      const sign = dir === "CE" ? 1 : -1, next = sign > 0 ? above : below;
+      const room = next ? Math.abs(next.p - spot) / spot * 100 : null;
+      const confirm = a.chg * sign > 0.25 && a.vwap != null && (spot - a.vwap) * sign > 0;
+      const gr = setupGrade(a, dir, c, { regime, vixPct, sess, targetRoom: room, confirm });
+      if (gr.g >= 7 && (room == null || room > CFG.nearLevelPct) && !setupBlockFor(dir).block) {
+        const exp = getTargetExpiry(), pick = chooseStrike(dir, { S: spot, vix, exp, grade: gr, room, regime, levelPts: next ? Math.abs(next.p - spot) : null });
+        if (pick.rec.K === pendingValidation.strike && exp.apiDate === pendingValidation.expiry) {
+          const preview = { ...makeSetup(dir, c, gr, "Provisional plan recalculated from the latest response.", exp, { res: above, sup: below }, pick), lifecycle: "PROVISIONAL", metrics: null };
+          current.setupKey = null; current.dataPaused = true; current.entryContext = null; current.approval = null;
+          renderSignal({ cls: "wait", headline: `PROVISIONAL · ${dir} · DO NOT ENTER`, subtitle: "Waiting for full confirmation and entry checks",
+            letter: gr.letter, grade: gr.g, setup: preview, parts: c.parts, reason: preview.reason,
+            banner: view.banner || "Newer data received · setup still requires full validation.", monitor: readinessHtml(rd, tooEarly, sess.t.mins) });
+          setText("lastUpdated", ist().hms); return;
+        }
+        pendingValidation = null;
+      }
     }
     if (shown) {
       const valid = shown.lifecycle === "ACTIVE", paused = valid && current.dataPaused;

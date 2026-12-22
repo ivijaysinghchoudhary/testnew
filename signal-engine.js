@@ -165,10 +165,10 @@ let pcrState = { value: null, at: null, src: null, err: null };
 function sourceTime(v) {
   if (typeof v === "number") return v > 1e12 ? v : v > 1e9 ? v * 1000 : null;
   if (typeof v !== "string") return null;
-  const m = v.match(/^(\d{2})-([A-Za-z]{3})-(\d{4})[ T](\d{2}):(\d{2}):(\d{2})$/);
+  const m = v.match(/^(\d{2})-([A-Za-z]{3})-(\d{4})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/);
   if (m) {
     const month = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].indexOf(m[2].toLowerCase());
-    return month < 0 ? null : Date.UTC(+m[3], month, +m[1], +m[4], +m[5] - 330, +m[6]);
+    return month < 0 ? null : Date.UTC(+m[3], month, +m[1], +m[4], +m[5] - 330, +(m[6] || 0));
   }
   if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(v)) return null;
   const t = Date.parse(v); return Number.isFinite(t) ? t : null;
@@ -1004,6 +1004,7 @@ window.runSignalReplay=async input=>{
 };
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
+
 
 
 

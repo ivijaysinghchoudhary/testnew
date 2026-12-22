@@ -49,7 +49,7 @@ const CFG = Object.assign({
   vixPctAvoid: 92,            // ...or 1y percentile >= this
   eventDays: [],              // ["2026-12-19"] -> sit out these dates
   forceSignals: SIGNAL_TEST_MODE, // ?force=1 computes signals outside market hours (testing)
-  nearLevelPct: 0.15, minScore: 3, setupGapMin: 45, entryValidMin: 15,
+  nearLevelPct: 0.15, minScore: 3, setupGapMin: 45, freshEntrySec:90, reassessAfterSec:300, reassessWindowSec:90,
   slPct: 0.30, riskFree: 0.065, divYield: 0.012,
   lotSize: null,              // set to your current Nifty lot size to also show ₹ cost per lot in the strike table
   refreshSec: 15, pcrEverySec: 900,
@@ -194,6 +194,28 @@ async function fetchJson(url, ms = 7000) {
   const ac = new AbortController(), to = setTimeout(() => ac.abort(), ms);
   try { const r = await fetch(url, { signal: ac.signal }); if (!r.ok) throw new Error("HTTP " + r.status); return await r.json(); }
   finally { clearTimeout(to); }
+}
+let optionBook=null;
+async function refreshOptionBook(){
+  if(!session().open){optionBook=null;return;}
+  try {
+    const j=await fetchJson(CFG.worker.replace(/\/$/,"")+"/nse/api/option-chain-indices?symbol=NIFTY");
+    const at=sourceTime(j.records?.timestamp || j.timestamp);
+    if(!freshTime(at,90000)||!isSessionTimestamp(at,session().t.date))throw Error("Stale chain");
+    const quotes=[];
+    for(const row of j.records?.data || [])for(const dir of ["CE","PE"]){
+      const x=row[dir];if(!x)continue;
+      const bid=Number(x.bidprice),ask=Number(x.askPrice),volume=Number(x.totalTradedVolume),oi=Number(x.openInterest);
+      if(![bid,ask,volume,oi].every(positive)||ask<bid)continue;
+      const spread=(ask-bid)/((ask+bid)/2)*100;
+      if(spread<=5)quotes.push({dir,strike:Number(x.strikePrice),expiry:x.expiryDate,bid,ask,volume,oi,spread,at});
+    }
+    optionBook={at,quotes};
+  }catch{optionBook=null;}
+}
+function quoteFor(dir,strike,expiry){
+  if(!optionBook||!session().open||!freshTime(optionBook.at,90000))return null;
+  return optionBook.quotes.find(q=>q.dir===dir&&q.strike===strike&&String(q.expiry).toLowerCase()===String(expiry).toLowerCase())||null;
 }
 async function fetchPCR() {
   const W = CFG.worker.replace(/\/$/, "");
@@ -435,7 +457,7 @@ const ageMin = ms => (Date.now() - ms) / 60000;
 function makeSetup(dir, c, grade, reason, exp, levels, pick) {
   const type = dir === "CE" ? "CE" : "PE", S = c.spot, K = pick.rec.K, iv = c.vix / 100, sgn = dir === "CE" ? 1 : -1;
   const T = Math.max(0.0005, (expiryMs(exp.apiDate) - Date.now()) / (365 * 864e5));
-  const entry = round05(bs(S, K, T, iv, type));
+  const entry = quoteFor(dir,K,exp.apiDate)?.ask || round05(bs(S, K, T, iv, type));
   const nx = dir === "CE" ? levels.res : levels.sup;
   const plan = targetPlan(dir, S, c.vix, nx ? Math.abs(nx.p - S) : null, minsLeftToday());
   const tg = plan.d.map((d, i) => round05(bs(S + sgn * d, K, Math.max(0.0001, T - plan.hold[i] / (60 * 24 * 365)), iv, type)));
@@ -461,6 +483,19 @@ function estPremium(setup, spot) {
 
 // ───────── Rendering ─────────
 let current = { setupKey: null, spot: null, est: null, dataPaused: true };
+function entryDecision(s){
+const no=label=>({allowed:false,label});
+if(!s||s.lifecycle!=="ACTIVE"||state.activeId!==s.id||SIGNAL_TEST_MODE||!session().active||current.dataPaused)return no("Entry paused");
+const x=current.entryContext,q=quoteFor(s.dir,s.strike,s.expiryApi),now=Date.now();
+if(!x||x.id!==s.id||now>x.until||!q)return no("Fresh data and quote required");
+const age=now-s.createdMs;if(!Number.isFinite(age)||age<0)return no("Invalid signal time");
+if(age<90000)return {allowed:true,q,label:"Fresh entry · "+Math.ceil((90000-age)/1000)+"s"};
+if(!x.qualified)return no("Current direction needs confirmation");
+if(age<300000)return {allowed:true,q,label:"Confirmed entry · "+Math.ceil((300000-age)/1000)+"s"};
+if(current.approval?.id===s.id && now>=current.approval.at && now-current.approval.at<90000)return {allowed:true,q,label:"Reassessed entry"};
+return {allowed:false,reassess:true,label:"Monitoring only · reassess entry"};}
+function entryUI(s){const d=entryDecision(s),e=$("sigEntryValidity");if(e)e.textContent=d.label;for(const id of ["sigUseLiveBtn","sigConfirmBtn"]){const b=$(id);if(b)b.disabled=!d.allowed;}const b=$("sigReassessBtn");if(b){b.hidden=!d.reassess;b.disabled=!d.reassess;}}
+window.reassessSignalEntry=()=>{const s=state.setups[current.setupKey];if(entryDecision(s).reassess){current.approval={id:s.id,at:Date.now()};entryUI(s);}};
 function renderStrike(v) {
   const s = v.setup, pk = v.pick;
   const box = document.querySelector(".sig-strike-box"); if (!box) return;
@@ -527,11 +562,7 @@ function renderSignal(v) {
     setHTML("sigEntryNote", "");
     setText("sigReason", v.reason || "");
   }
-  if (s) {
-    const age = ageMin(s.createdMs), left = CFG.entryValidMin - age;
-    const ev = $("sigEntryValidity"); if (ev) { ev.textContent = s.lifecycle === "ACTIVE" && !current.dataPaused ? "Active until invalidation" : "Do not enter"; ev.style.color = s.lifecycle === "ACTIVE" && !current.dataPaused ? "#22c55e" : "#ef4444"; }
-  } else setText("sigEntryValidity", "—");
-  for (const id of ["sigUseLiveBtn", "sigConfirmBtn"]) { const b = $(id); if (b) b.disabled = !s || s.lifecycle !== "ACTIVE" || current.dataPaused; }
+  entryUI(s);
 }
 function renderInputs(c, a, sess) {
   setText("si-spot", "₹" + num(c.spot)); setText("si-prev", "₹" + num(c.prev));
@@ -621,10 +652,12 @@ function autoManage(spot, sess) {
 }
 
 window.useLiveSignalEntry = () => {
+const d=entryDecision(state.setups[current.setupKey]);if(!d.allowed)return;const entryInput=$("sigEntryInput");if(entryInput)entryInput.value=d.q.ask.toFixed(2);return;
   const s = state.setups[current.setupKey]; if (!s || current.spot == null) return;
   const i = $("sigEntryInput"); if (i) i.value = round05(estPremium(s, current.spot)).toFixed(2);
 };
 window.confirmSignalEntry = () => {
+const d=entryDecision(state.setups[current.setupKey]);if(!d.allowed){alert(d.label);return;}
   if (SIGNAL_TEST_MODE || !session().active) { alert("Test mode or closed signal window. Entry disabled."); return; }
   const s = state.setups[current.setupKey]; if (!s) { alert("No active setup to confirm."); return; }
   if (s.lifecycle !== "ACTIVE" || state.activeId !== s.id || current.dataPaused) { alert("Setup is not available for a fresh entry."); return; }
@@ -821,14 +854,25 @@ async function tick() {
       else if (!CFG.forceSignals && held < CFG.confirmMin) view.banner = `Setup forming · ${Math.floor(held)}/${CFG.confirmMin} min`;
       else {
         const exp = getTargetExpiry(), pick = chooseStrike(dir, { S: spot, vix, exp, grade: gr, room, regime, levelPts: nxt ? Math.abs(nxt.p - spot) : null });
+        const quote=quoteFor(dir,pick.rec.K,exp.apiDate);
+        if(!quote){view.banner="Fresh liquid option quote required.";} else {
         const reason = `Timeframes 15m/1h/daily: ${JSON.stringify(c.mtf)}. ${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc}`;
         active = makeSetup(dir, c, gr, reason, exp, { res: above, sup: below }, pick);
         state.setups[active.id] = active; state.activeId = active.id; state.lastShownId = active.id; state.log.push(active); saveState(); renderSigLog();
         notify(`BUY ${dir} ${active.strike}`, `Grade ${gr.letter} · estimated ₹${active.entry.toFixed(2)}`);
       }
+      }
     }
     const shown = active || state.setups[state.lastShownId];
-    current.setupKey = shown ? shown.id : null; current.dataPaused = dataBad || !live || regime.avoid || SIGNAL_TEST_MODE;
+    current.setupKey = shown ? shown.id : null; current.dataPaused = dataBad || !live || regime.avoid || SIGNAL_TEST_MODE || !!(shown && shown.lifecycle==="ACTIVE" && !quoteFor(shown.dir,shown.strike,shown.expiryApi));
+    if(shown&&!current.dataPaused){
+const sign=shown.dir==="CE"?1:-1,nxt=sign>0?above:below,room=nxt?Math.abs(nxt.p-spot)/spot*100:null;
+const confirm=a.chg*sign>0.25&&a.vwap!=null&&(spot-a.vwap)*sign>0;
+const g=gradeOf(a.score,shown.dir,{regime,vixPct,sess,targetRoom:room,confirm}).g-(c.mtf.h1===-sign?1:0)-(c.mtf.m15===-sign?0.5:0)-(c.mtf.daily===-sign?0.5:0);
+const qualified=dir===shown.dir&&held>=CFG.confirmMin&&confirm&&g>=7&&(room==null||room>CFG.nearLevelPct);
+current.entryContext={id:shown.id,qualified,until:Math.min(Date.now()+45000,(sourceTime(nifty.timestamp)||0)+CFG.maxFeedAgeSec*1000,(sourceTime(vixRow.timestamp)||0)+CFG.maxFeedAgeSec*1000,(pcrState.at?.getTime()||0)+CFG.maxPcrAgeMin*60000)};
+if(!qualified||current.approval?.id!==shown.id)current.approval=null;
+}else{current.entryContext=null;current.approval=null;}
     if (shown) {
       const valid = shown.lifecycle === "ACTIVE", paused = valid && current.dataPaused;
       const invalid = !valid;
@@ -871,11 +915,12 @@ function renderGuide() {
 let nextIn=0;
 function boot() {
   renderTlog();renderSigLog();renderPcr();renderGuide();
-  let dataAt=0,pcrAt=0,chartAt=0,dataBusy=false,pcrBusy=false,chartBusy=false,rangeSeen="",wasOpen=false;
+  let bookAt=0,bookBusy=false,dataAt=0,pcrAt=0,chartAt=0,dataBusy=false,pcrBusy=false,chartBusy=false,rangeSeen="",wasOpen=false;
   function pump() {
     const now=Date.now(),sess=session();
     if(sess.open!==wasOpen){dataAt=0;pcrAt=0;wasOpen=sess.open;}
     if(!sess.open && pcrState.at){pcrState={value:null,at:null,src:null,err:null};window.DASH_PCR=null;renderPcr();}
+    if(sess.open && now>=bookAt && !bookBusy){bookBusy=true;bookAt=now+30000;refreshOptionBook().finally(()=>{bookBusy=false;dataAt=0;});}
     if(sess.open && now>=pcrAt && !pcrBusy){
       pcrBusy=true;pcrAt=now+CFG.pcrEverySec*1000;
       refreshPCR().then(ok=>{if(ok)dataAt=0;else pcrAt=Date.now()+60000;})
@@ -898,7 +943,7 @@ function boot() {
   function wake(){if(document.hidden)return;current.dataPaused=true;current.validUntil=0;dataAt=0;pcrAt=0;chartAt=0;pump();}
   document.addEventListener("visibilitychange",wake);
   window.addEventListener("online",wake);
-  pump();setInterval(pump,1000);setInterval(rollSignalDay,15000);
+  pump();setInterval(pump,1000);setInterval(()=>entryUI(state.setups[current.setupKey]),1000);setInterval(rollSignalDay,15000);
 }
 function replayCandles(text) {
   const lines=text.replace(/^\uFEFF/,"").trim().split(/\r?\n/);
@@ -950,6 +995,10 @@ window.runSignalReplay=async input=>{
 };
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
+
+
+
+
 
 
 

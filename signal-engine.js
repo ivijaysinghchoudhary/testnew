@@ -56,7 +56,8 @@ const CFG = Object.assign({
   maxCandleAgeMin: 12,        // newest 5-min candle must be no older than this while the market is open (raise if your Yahoo feed is delayed)
   signalStartMin: 600,        // first signal at 10:00 IST (minutes after midnight) — nothing is generated earlier
   minCandles: 9,              // need at least 9 five-minute candles of TODAY (09:15–10:00) before signalling
-  maxFeedAgeSec: 90,          // NSE index feed must be fresher than this while the market is open
+  maxFeedAgeSec: 90,
+  maxPcrAgeMin: 30, maxSourceSkewSec: 60, maxSpotCandleGapPct: 0.3,          // NSE index feed must be fresher than this while the market is open
   earlyGradePenalty: 0.5      // grade deduction during the first 15 min of the window (10:00–10:15)
 }, window.DASH_CFG || {});
 window.DASH_CFG = CFG;
@@ -159,6 +160,22 @@ function vixPercentile(vix, hist) {
 
 // ───────── PCR / SMR (real option-chain OI via Worker) ─────────
 let pcrState = { value: null, at: null, src: null, err: null };
+// Parse NSE timestamps explicitly in IST. Unknown timestamps remain unknown.
+function sourceTime(v) {
+  if (typeof v === "number") return v > 1e12 ? v : v > 1e9 ? v * 1000 : null;
+  if (typeof v !== "string") return null;
+  const m = v.match(/^(\d{2})-([A-Za-z]{3})-(\d{4})[ T](\d{2}):(\d{2}):(\d{2})$/);
+  if (m) {
+    const month = ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"].indexOf(m[2].toLowerCase());
+    return month < 0 ? null : Date.UTC(+m[3], month, +m[1], +m[4], +m[5] - 330, +m[6]);
+  }
+  if (!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:?\d{2})$/.test(v)) return null;
+  const t = Date.parse(v); return Number.isFinite(t) ? t : null;
+}
+const positive = n => Number.isFinite(n) && n > 0;
+function freshTime(t, maxMs, now = Date.now()) {
+  return Number.isFinite(t) && t <= now + CFG.maxSourceSkewSec * 1000 && now - t <= maxMs;
+}
 function parsePcr(j) {
   if (j == null) return null;
   for (const v of [j.pcr, j.PCR, j.data && j.data.pcr, j.nifty && j.nifty.pcr]) if (typeof v === "number" && isFinite(v) && v > 0) return v;
@@ -188,8 +205,8 @@ async function fetchPCR() {
   const tried = [...new Set(list)];
   for (const url of tried) {
     try {
-      const v = parsePcr(await fetchJson(url));
-      if (v) { try { localStorage.setItem("dash.pcrEndpoint", url); } catch {} return { value: v, src: url, tried: tried.length }; }
+      const payload = await fetchJson(url); const v = parsePcr(payload);
+      if (v) { const j = payload; const value = parsePcr(j); const at = sourceTime(j.records?.timestamp || j.timestamp || j.data?.timestamp); if (!positive(value) || !freshTime(at, CFG.maxPcrAgeMin * 60000)) continue; try { localStorage.setItem("dash.pcrEndpoint", url); } catch {} return { value, at, src: url, tried: tried.length }; }
     } catch (e) { /* try next */ }
   }
   return { value: null, tried: tried.length };
@@ -199,14 +216,14 @@ const smrOf = pcr => pcr == null ? null : clamp((pcr - 0.5) / 1.0 * 100, 0, 100)
 async function refreshPCR() {
   const r = await fetchPCR();
   if (r.value) {
-    pcrState = { value: r.value, at: new Date(), src: r.src, err: null };
+    pcrState = { value: r.value, at: new Date(r.at), src: r.src, err: null };
     window.DASH_PCR = r.value;
     const t = ist();
     const last = pcrHist.pts[pcrHist.pts.length - 1];
     if (!last || last.t !== t.hm) { pcrHist.pts.push({ t: t.hm, v: +r.value.toFixed(3) }); savePcrHist(); }
     setWorker(true, "Worker: PCR OK");
   } else {
-    pcrState.err = `PCR source unreachable (tried ${r.tried} endpoints)`;
+    pcrState.err = `PCR unavailable or source timestamp stale/unknown (tried ${r.tried} endpoints)`;
     setWorker(false, "Worker: PCR unavailable");
   }
   renderPcr();
@@ -425,7 +442,7 @@ function makeSetup(dir, c, grade, reason, exp, levels, pick) {
     dte: +(T * 365).toFixed(1), dteTrading: exp.daysToExpiry,
     spotAtPlan: S, iv: c.vix, entry, sl, t: tg, tpts: plan.d.map(d => Math.round(S + sgn * d)), tprob: plan.probs.map(p => +p.toFixed(2)),
     date: ist().date, lifecycle: "ACTIVE", score: c.score, vix: c.vix, pcr: c.pcr, parts: c.parts || [],
-    grade: grade.g, letter: grade.letter, EM: Math.round(EM), basis, reason, status: "NEW" };
+    mtf: c.mtf, metrics: { mfePct: 0, maePct: 0, t1Ms: null }, grade: grade.g, letter: grade.letter, EM: Math.round(EM), basis, reason, status: "NEW" };
 }
 function estPremium(setup, spot) {
   const T = Math.max(0.0005, (expiryMs(setup.expiryApi) - Date.now()) / (365 * 864e5));
@@ -469,6 +486,8 @@ function renderSignal(v) {
   setHTML("probBreakdown", (v.parts || []).map(p => `<span class="prob-pill ${p.cls}" title="${esc(p.tip || "")}" style="cursor:help">${esc(p.t)}</span>`).join(""));
 
   const s = v.setup;
+  const metrics = s?.metrics;
+  setText("sigMetrics", metrics ? `Observed underlying move · favourable ${num(metrics.mfePct)}% · adverse ${num(metrics.maePct)}% · T1 ${metrics.t1Ms ? Math.max(0,(metrics.t1Ms-s.createdMs)/60000).toFixed(1) + " min" : "not observed"} · completed candles only` : "");
   const dteTxt = (d, t) => d == null ? "" : ` · DTE ${d < 3 ? d.toFixed(1) : Math.round(d)}d${t != null ? " (" + t + " trading)" : ""}`;
   setText("sigStrike", s ? `${s.strike} ${s.type}${s.strikeTag ? " (" + s.strikeTag + ")" : ""} · ${s.expiry}${dteTxt(s.dte, s.dteTrading)}` : v.pick ? `${v.pick.rec.K} ${v.pick.type} (${v.pick.rec.tag}) · preview${dteTxt(v.pick.dte, v.pick.dteTrading)}` : "—");
   renderStrike(v);
@@ -491,9 +510,9 @@ function renderSignal(v) {
     const pcrVal = v.ctx && v.ctx.pcr != null ? v.ctx.pcr : null;
     const ivCol = ivVal == null ? "var(--muted)" : ivVal < 15 ? "#22c55e" : ivVal < 20 ? "#f59e0b" : "#ef4444";
     const pcrCol = pcrVal == null ? "var(--muted)" : pcrVal >= 1.1 ? "#22c55e" : pcrVal >= 0.85 ? "#f59e0b" : "#ef4444";
-    const metricsHtml = `Prem R:R <b>1:${rrPrem}</b> | <span style="color:${ivCol};font-weight:700">IV ${ivVal != null ? ivVal.toFixed(1) + "%" : "—"}</span> | <span style="color:${pcrCol};font-weight:700">PCR ${pcrVal != null ? pcrVal.toFixed(2) : "—"}</span>`;
+    const metricsHtml = `Prem R:R <b>1:${rrPrem}</b> | <span style="color:${ivCol};font-weight:700">IV proxy ${ivVal != null ? ivVal.toFixed(1) + "%" : "—"}</span> | <span style="color:${pcrCol};font-weight:700">PCR ${pcrVal != null ? pcrVal.toFixed(2) : "—"}</span>`;
     setHTML("sigEntryNote", `${metricsHtml}<br><span style="color:var(--muted)">Premium is a <b>model estimate</b> (Black-Scholes at VIX IV), not a live quote. Enter your real fill below.</span>`);
-    setText("sigReason", (v.reason ? v.reason + " · " : "") + `Prem R:R 1:${rrPrem} | IV ${ivVal != null ? ivVal.toFixed(1) + "%" : "—"} | PCR ${pcrVal != null ? pcrVal.toFixed(2) : "—"}`);
+    setText("sigReason", (v.reason ? v.reason + " · " : "") + `Prem R:R 1:${rrPrem} | IV proxy ${ivVal != null ? ivVal.toFixed(1) + "%" : "—"} | PCR ${pcrVal != null ? pcrVal.toFixed(2) : "—"}`);
   } else {
     setHTML("sigEntryNote", "");
     setText("sigReason", v.reason || "");
@@ -536,9 +555,9 @@ function renderSigLog() {
   el.innerHTML = state.log.length ? state.log.slice().reverse().map(r => `<div class="sig-log-row"><span>${esc(r.date || "—")} ${esc(r.createdHM || r.t || "")} · <b>BUY ${esc(r.type)} ${esc(r.strike)}</b> · ${esc(r.lifecycle || "ARCHIVED")}</span><span>${esc(r.letter)} ${num(r.grade, 1)} · ₹${num(r.entry)}${r.invalidReason ? " · " + esc(r.invalidReason) : ""}</span></div>`).join("") : `<div style="padding:8px;color:var(--muted)">No signals recorded yet</div>`;
 }
 window.exportSignalHistoryCSV = () => {
-  const fields = ["date","createdHM","id","dir","strike","expiry","lifecycle","letter","grade","spotAtPlan","score","vix","pcr","entry","sl","targets","reason","invalidReason","invalidMs","invalidSpot"];
+  const fields = ["date","createdHM","id","dir","strike","expiry","lifecycle","letter","grade","spotAtPlan","score","vix","pcr","entry","sl","targets","mfePct","maePct","timeToT1Min","mtf","reason","invalidReason","invalidMs","invalidSpot"];
   const cell = v => { let t = String(v ?? ""); if (/^[=+@\-\t\r]/.test(t) && typeof v !== "number") t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
-  const rows = state.log.map(r => fields.map(k => cell(k === "targets" ? (r.t || []).join(" / ") : k === "invalidMs" && r[k] ? new Date(r[k]).toISOString() : r[k])).join(","));
+  const rows = state.log.map(r => fields.map(k => cell(k === "targets" ? (r.t || []).join(" / ") : k === "mfePct" || k === "maePct" ? r.metrics?.[k] : k === "timeToT1Min" ? (r.metrics?.t1Ms ? (r.metrics.t1Ms-r.createdMs)/60000 : "") : k === "mtf" ? JSON.stringify(r.mtf || {}) : k === "invalidMs" && r[k] ? new Date(r[k]).toISOString() : r[k])).join(","));
   const url = URL.createObjectURL(new Blob([fields.join(",") + "\n" + rows.join("\n")], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a"); a.href = url; a.download = "nifty-signals-" + ist().date + ".csv"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -642,6 +661,45 @@ window.toggleLowDataMode = window.toggleLowDataMode || function () {
   nextIn = 0;
 };
 
+// Only completed bars from this IST session can affect lifecycle decisions.
+function completedBars(intra, date) {
+  if (!intra) return [];
+  const now = Date.now(), seen = new Set(), bars = [];
+  intra.ts.forEach((t, i) => {
+    if (!Number.isFinite(t) || seen.has(t) || t + 300000 > now || istDateOf(t) !== date) return;
+    const tm = ist(new Date(t)).mins;
+    const [o,h,l,c] = [intra.o[i],intra.h[i],intra.l[i],intra.c[i]];
+    if (tm < 555 || tm >= 930 || (tm - 555) % 5 || ![o,h,l,c].every(positive) || h < Math.max(o,c) || l > Math.min(o,c)) return;
+    seen.add(t); bars.push({ t, o, h, l, c });
+  });
+  return bars.sort((a,b) => a.t-b.t);
+}
+function trendContext(intra, daily, date) {
+  const bars = completedBars(intra, date);
+  function trend(n, threshold) {
+    const group = bars.slice(-n);
+    if (group.length < n || group.at(-1).t - group[0].t !== (n-1)*300000) return null;
+    const pct = (group.at(-1).c / group[0].o - 1) * 100;
+    return pct > threshold ? 1 : pct < -threshold ? -1 : 0;
+  }
+  const closes = daily ? daily.c.filter((c,i) => positive(c) && istDateOf(daily.ts[i]) < date) : [];
+  const recent = closes.slice(-20), avg = recent.length === 20 ? recent.reduce((a,b)=>a+b,0)/20 : null;
+  const dailyTrend = avg ? Math.sign(recent.at(-1)-avg) : null;
+  return { m15: trend(3, 0.05), h1: trend(12, 0.10), daily: dailyTrend };
+}
+function updateExcursion(s, intra) {
+  if (!s || s.lifecycle !== "ACTIVE" || !positive(s.spotAtPlan)) return;
+  const m = s.metrics || (s.metrics = { mfePct: 0, maePct: 0, t1Ms: null });
+  const sign = s.dir === "CE" ? 1 : -1;
+  for (const b of completedBars(intra, s.date)) {
+    if (b.t < s.createdMs || b.t <= (m.lastBarMs || 0)) continue;
+    const fav = ((sign > 0 ? b.h : b.l) / s.spotAtPlan - 1) * 100 * sign;
+    const adv = -((sign > 0 ? b.l : b.h) / s.spotAtPlan - 1) * 100 * sign;
+    m.mfePct = Math.max(m.mfePct, fav); m.maePct = Math.max(m.maePct, adv);
+    if (!m.t1Ms && s.tpts?.[0] && (sign > 0 ? b.h >= s.tpts[0] : b.l <= s.tpts[0])) m.t1Ms = b.t + 300000;
+    m.lastBarMs = b.t;
+  }
+}
 // ───────── Data-readiness gate: no signal until the evidence is actually there ─────────
 const hhmm = m => String(Math.floor(m / 60)).padStart(2, "0") + ":" + String(m % 60).padStart(2, "0");
 function readiness(x) { // x: { sess, intra, daily, vixPct, n100ok, rowsAt, pcr }
@@ -656,7 +714,16 @@ function readiness(x) { // x: { sess, intra, daily, vixPct, n100ok, rowsAt, pcr 
   items.push({ label: "India VIX + 1-year history", ok: x.vixPct != null });
   items.push({ label: "Nifty 100 breadth", ok: !!x.n100ok });
   if (x.sess.open) items.push({ label: "NSE index feed is fresh", ok: !!x.rowsAt && now - x.rowsAt <= CFG.maxFeedAgeSec * 1000 });
-  items.push({ label: "PCR fresh (≤30 min)", ok: x.pcr != null });
+  items.push({ label: "Valid spot, previous close and VIX", ok: [x.spot, x.prev, x.vix].every(positive) });
+  const stamp = row => sourceTime(row?.timestamp || row?.lastUpdateTime || row?.lastUpdate);
+  const spotAt = stamp(x.nifty), vixAt = stamp(x.vixRow);
+  items.push({ label: "Spot source timestamp", ok: freshTime(spotAt, CFG.maxFeedAgeSec * 1000) });
+  items.push({ label: "VIX source timestamp", ok: freshTime(vixAt, CFG.maxFeedAgeSec * 1000) });
+  items.push({ label: "PCR fresh (≤30 min)", ok: positive(x.pcr) });
+  items.push({ label: "Spot agrees with latest completed candle", ok: !!x.intra && (() => {
+    const bars = completedBars(x.intra, t.date); const last = bars.at(-1);
+    return !!last && positive(x.spot) && Math.abs(x.spot / last.c - 1) * 100 <= CFG.maxSpotCandleGapPct;
+  })() });
   return { items, dataOk: items.filter(i => !i.optional).every(i => i.ok) };
 }
 function readinessHtml(rd, tooEarly, mins) {
@@ -671,9 +738,13 @@ async function tick() {
   if (busy) return; busy = true;
   rollSignalDay();
   const sess = session();
+  if (!sess.active && !CFG.forceSignals) { const s = state.setups[state.activeId]; if (s?.lifecycle === "ACTIVE") invalidateSetup(s, "Signal window ended", null); }
   try {
     const ok = await loadBaseDashboard();
-    const rows = window.DASH_ROWS;
+    // allIndices exposes its exchange timestamp at the response root.
+    // Use the rows and timestamp from the same response for signal decisions.
+    const feed = ok === false ? null : await nseAPI("/api/allIndices");
+    const rows = Array.isArray(feed?.data) ? feed.data.map(r => ({ ...r, timestamp: feed.timestamp || r.timestamp })) : null;
     if (!rows) { current.dataPaused = true; renderSignal({ cls: "sideways", headline: "⚠ No market data", subtitle: "NSE index feed unreachable — retrying", reason: "Cannot compute signals without index data. Check network / proxy." }); return; }
     const nifty = findIndex(rows, "NIFTY 50"), vixRow = findIndex(rows, "INDIA VIX"), n100 = findIndex(rows, "NIFTY 100");
     if (!nifty || !vixRow) { current.dataPaused = true; renderSignal({ cls: "sideways", headline: "⚠ Index rows missing", subtitle: "NIFTY 50 / INDIA VIX not in feed", reason: "" }); return; }
@@ -685,7 +756,7 @@ async function tick() {
 
     const c = { spot, prev, vix, vixPct, pcr: pcrState.at && Date.now() - pcrState.at.getTime() <= 30 * 60000 ? pcrState.value : null, intra, adv: n100 ? parseInt(n100.advances) || 0 : null, dec: n100 ? parseInt(n100.declines) || 0 : null, unch: n100 ? parseInt(n100.unchanged) || 0 : null };
     current.spot = spot;
-    const a = analyse(c); c.score = a.score; c.parts = a.parts;
+    const a = analyse(c); c.score = a.score; c.parts = a.parts; c.mtf = trendContext(intra, daily, sess.t.date);
     const regime = regimeOf(vix, vixPct, sess.t.date);
     const lv = buildLevels(spot, intra, daily, sess.t.date), eps = spot * 0.0002;
     const levels = { res: lv.find(l => l.p >= spot - eps), sup: lv.slice().reverse().find(l => l.p <= spot + eps) };
@@ -694,9 +765,9 @@ async function tick() {
     renderInputs(c, a, sess); renderLevels({ res: above || levels.res, sup: below || levels.sup }, spot); renderRegime(regime);
     updateFearGreedUI(vix, c.pcr, a.chg);
 
-    const rd = readiness({ sess, intra, daily, vixPct, n100ok: !!n100 && (c.adv + c.dec) > 0, rowsAt: window.DASH_ROWS_AT, pcr: c.pcr });
+    const rd = readiness({ sess, intra, daily, vixPct, spot, prev, vix, nifty, vixRow, n100ok: !!n100 && (c.adv + c.dec) > 0, rowsAt: window.DASH_ROWS_AT, pcr: c.pcr });
     const tooEarly = sess.trading && !CFG.forceSignals && sess.t.mins < CFG.signalStartMin;
-    const dataBad = (sess.active || CFG.forceSignals) && !rd.dataOk;
+    const dataBad = !rd.dataOk;
     const gateView = (tooEarly || dataBad) ? {
       cls: "wait", letter: null, grade: null, parts: [],
       headline: tooEarly ? "⏳ WARMING UP" : "⏳ WAITING FOR DATA",
@@ -706,12 +777,16 @@ async function tick() {
     } : null;
     const dir = a.score >= CFG.minScore ? "CE" : a.score <= -CFG.minScore ? "PE" : null;
     const live = sess.active || CFG.forceSignals;
-    const held = trackDir(dataBad ? null : dir);
+    const held = trackDir(dataBad || !live || regime.avoid ? null : dir);
     let view = gateView || { cls: "sideways", headline: "NO TRADE", subtitle: `Score ${a.score}`, parts: a.parts, reason: "Waiting for a qualified setup." };
     let active = state.setups[state.activeId];
-    if (active && active.lifecycle === "ACTIVE" && !dataBad && Number.isFinite(spot) && spot > 0) {
-      const adverse = (spot / active.spotAtPlan - 1) * 100 * (active.dir === "CE" ? -1 : 1);
-      if (adverse >= ENTRY_RULES.invalidateMovePct) invalidateSetup(active, `Underlying adverse move ${adverse.toFixed(2)}%`, spot);
+    if (active && active.lifecycle === "ACTIVE" && !live) { invalidateSetup(active, "Signal window ended", null); active = null; }
+    if (active && active.lifecycle === "ACTIVE" && live && !dataBad && Number.isFinite(spot) && spot > 0) {
+      updateExcursion(active, intra);
+      const bars = completedBars(intra, sess.t.date);
+      const last = bars.at(-1);
+      const adverse = last && last.t >= active.createdMs ? (last.c / active.spotAtPlan - 1) * 100 * (active.dir === "CE" ? -1 : 1) : 0;
+      if (adverse >= ENTRY_RULES.invalidateMovePct) invalidateSetup(active, `Completed 5m close adverse move ${adverse.toFixed(2)}%`, spot);
       else if (dir && dir !== active.dir && held >= CFG.confirmMin && gradeOf(a.score, dir, { regime, vixPct, sess, targetRoom: null, confirm: false }).g >= 7)
         invalidateSetup(active, "Strong opposite direction confirmed", spot);
       active = state.setups[state.activeId];
@@ -722,6 +797,11 @@ async function tick() {
       const blocked = room != null && room <= CFG.nearLevelPct;
       const confirm = a.chg * sgn > 0.25 && a.vwap != null && (spot - a.vwap) * sgn > 0;
       const gr = gradeOf(a.score, dir, { regime, vixPct, sess, targetRoom: room, confirm });
+      const sign = dir === "CE" ? 1 : -1;
+      if (c.mtf.h1 === -sign) { gr.g = Math.max(0, +(gr.g - 1).toFixed(1)); }
+      if (c.mtf.m15 === -sign) { gr.g = Math.max(0, +(gr.g - 0.5).toFixed(1)); }
+      if (c.mtf.daily === -sign) { gr.g = Math.max(0, +(gr.g - 0.5).toFixed(1)); }
+      gr.letter = gr.g >= 8.5 ? "A" : gr.g >= 7 ? "B" : gr.g >= 5.5 ? "C" : "D";
       const cooldown = setupBlockFor(dir);
       if (cooldown.block) view.banner = cooldown.why;
       else if (blocked) view.banner = "Entry blocked near a key level.";
@@ -729,7 +809,7 @@ async function tick() {
       else if (!CFG.forceSignals && held < CFG.confirmMin) view.banner = `Setup forming · ${Math.floor(held)}/${CFG.confirmMin} min`;
       else {
         const exp = getTargetExpiry(), pick = chooseStrike(dir, { S: spot, vix, exp, grade: gr, room, regime, levelPts: nxt ? Math.abs(nxt.p - spot) : null });
-        const reason = `${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc}`;
+        const reason = `Timeframes 15m/1h/daily: ${JSON.stringify(c.mtf)}. ${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc}`;
         active = makeSetup(dir, c, gr, reason, exp, { res: above, sup: below }, pick);
         state.setups[active.id] = active; state.activeId = active.id; state.lastShownId = active.id; state.log.push(active); saveState(); renderSigLog();
         notify(`BUY ${dir} ${active.strike}`, `Grade ${gr.letter} · estimated ₹${active.entry.toFixed(2)}`);
@@ -748,6 +828,7 @@ async function tick() {
       if (gateView) view.monitor = gateView.monitor;
     }
     
+    if (active) { state.log = state.log.map(r => r.id === active.id ? { ...active } : r); saveState(); }
     view.ctx = { vix, pcr: c.pcr };
     renderSignal(view);
     autoManage(spot, sess); renderTlog(); renderOpenPos(spot);
@@ -755,6 +836,7 @@ async function tick() {
     setText("trafficState", !sess.open ? "market closed" : lowData ? "low-data (60s)" : `live (${CFG.refreshSec}s)`);
     if (Date.now() - lastNiftyChartAt > (lowData ? 300000 : 60000) && typeof loadNiftyChart === "function") { lastNiftyChartAt = Date.now(); const act = document.querySelector("#chartTabBar .tab-btn.active"); if (act && /Day/.test(act.textContent)) loadNiftyChart("1d"); }
   } catch (e) {
+    current.dataPaused = true;
     console.error("[signal-engine] tick failed:", e);
     renderSignal({ cls: "sideways", headline: "⚠ Engine error", subtitle: String(e && e.message || e), reason: "See browser console (F12) for details." });
   } finally { busy = false; }
@@ -768,16 +850,20 @@ function renderGuide() {
 }
 
 // ───────── Scheduler ─────────
-let nextIn = 0, lastPcrAt = 0;
+let nextIn = 0, lastPcrAt = 0, pcrBusy = false, loopBusy = false;
 function boot() {
   renderTlog(); renderSigLog(); renderPcr(); renderGuide();
   setWorker(false, "Worker: checking...");
   const loop = async () => {
+    if (loopBusy) return;
     if (nextIn <= 0) {
+      loopBusy = true;
+      try {
       const sess = session();
       await tick();
-      if (Date.now() - lastPcrAt > (sess.open ? CFG.pcrEverySec * 1000 : 3600 * 1000) || !lastPcrAt) { lastPcrAt = Date.now(); refreshPCR().catch(() => {}); }
+      if (!pcrBusy && (Date.now() - lastPcrAt > (pcrState.err ? 60000 : sess.open ? CFG.pcrEverySec * 1000 : 3600 * 1000) || !lastPcrAt)) { lastPcrAt = Date.now(); pcrBusy = true; refreshPCR().catch(e => { pcrState.err = String(e); }).finally(() => { pcrBusy = false; }); }
       nextIn = !sess.open ? 120 : lowData ? 60 : CFG.refreshSec;
+      } finally { loopBusy = false; }
     }
     setText("refreshCountdown", Math.max(0, nextIn) + "s");
     nextIn--;

@@ -472,14 +472,25 @@ function chooseStrike(dir, x) {
 
 window.DASH_targetPlan = targetPlan; window.DASH_chooseStrike = chooseStrike; // exposed for console testing: DASH_chooseStrike('CE', {...})
 
-// ───────── Direction confirmation: a direction must persist before it becomes a signal ─────────
+// Brief feed interruptions preserve earned confirmation time without crediting the gap.
+const CONFIRM_MAX_GAP_MS = 120000, CONFIRM_MAX_STEP_MS = 75000;
+function pauseDirectionTrack() {
+  const t = state.dirTrack;
+  if (t?.dir && !t.paused) { t.paused = true; saveState(); }
+}
 function trackDir(dir) {
-  const now = Date.now(), t = state.dirTrack || {};
-  if (!dir) { state.dirTrack = { dir: null, since: now, seen: now }; return 0; }
-  if (t.dir !== dir || now - (t.seen || 0) > 120000) state.dirTrack = { dir, since: now, seen: now };   // direction changed, or we weren't watching (>2 min gap)
-  else state.dirTrack.seen = now;
+  const now = Date.now(), t = state.dirTrack;
+  if (!dir) { if (t) { state.dirTrack = null; saveState(); } return 0; }
+  const gap = now - (t?.seen || 0);
+  if (!t || t.dir !== dir || !Number.isFinite(t.earnedMs) || gap < 0 || gap > CONFIRM_MAX_GAP_MS) {
+    // Legacy wall-clock tracks are restarted because their gaps cannot be verified.
+    state.dirTrack = { dir, earnedMs: 0, seen: now, paused: false };
+  } else {
+    if (!t.paused && gap <= CONFIRM_MAX_STEP_MS) t.earnedMs += gap;
+    t.seen = now; t.paused = false;
+  }
   saveState();
-  return (now - state.dirTrack.since) / 60000;
+  return state.dirTrack.earnedMs / 60000;
 }
 
 // ───────── Setup tracking ─────────
@@ -518,6 +529,7 @@ const no=label=>({allowed:false,label});
 if(!s||s.lifecycle!=="ACTIVE"||state.activeId!==s.id||SIGNAL_TEST_MODE||!session().active||current.dataPaused)return no("Entry paused");
 const x=current.entryContext,q=quoteFor(s.dir,s.strike,s.expiryApi),now=Date.now();
 if(!x||x.id!==s.id||now>x.until||!q)return no("Fresh data and quote required");
+if(x.levelBlocked)return no("Entry blocked near a key level");
 const age=now-s.createdMs;if(!Number.isFinite(age)||age<0)return no("Invalid signal time");
 if(age<90000)return {allowed:true,q,label:"Fresh entry · "+Math.ceil((90000-age)/1000)+"s"};
 if(!x.qualified)return no("Current direction needs confirmation");
@@ -805,6 +817,22 @@ function readinessHtml(rd, tooEarly, mins) {
   return `<div style="font-size:0.68rem;font-weight:700;color:var(--muted);margin-bottom:3px;letter-spacing:0.05em;text-transform:uppercase">Data readiness</div>${first}${rd.items.map(i => chip(i.ok, i.label, i.optional)).join("")}`;
 }
 
+function showDataPause(reason, monitor = "") {
+  pauseDirectionTrack();
+  current.dataPaused = true; current.entryContext = null; current.approval = null;
+  const s = state.setups[state.activeId];
+  if (s?.lifecycle === "ACTIVE") {
+    current.setupKey = s.id;
+    renderSignal({ cls: "wait", headline: `DATA DELAYED · BUY ${s.dir} PAUSED`,
+      subtitle: `${s.date} ${s.createdHM} IST · original grade ${s.letter}`,
+      letter: s.letter, grade: s.grade, setup: s, parts: s.parts || [], reason: s.reason,
+      banner: `New entry paused · ${reason} · Original setup shown for reference.`, monitor });
+  } else {
+    renderSignal({ cls: "wait", headline: "DATA DELAYED · ENTRY PAUSED", subtitle: reason,
+      reason: "Waiting for fresh, complete market data.", banner: reason, monitor });
+  }
+}
+
 // ───────── Main tick ─────────
 let busy = false, lastNiftyChartAt = 0;
 async function tick() {
@@ -817,9 +845,9 @@ async function tick() {
     // allIndices exposes its exchange timestamp at the response root.
     // Use the rows and timestamp from the same response for signal decisions.
     const rows = ok === false ? null : await fetchIndexFeed();
-    if (!rows) { current.dataPaused = true; renderSignal({ cls: "sideways", headline: "⚠ No market data", subtitle: "NSE index feed unreachable — retrying", reason: "Cannot compute signals without index data. Check network / proxy." }); return; }
+    if (!rows) { showDataPause("NSE index feed unavailable · retrying"); return; }
     const nifty = findIndex(rows, "NIFTY 50"), vixRow = findIndex(rows, "INDIA VIX"), n100 = findIndex(rows, "NIFTY 100");
-    if (!nifty || !vixRow) { current.dataPaused = true; renderSignal({ cls: "sideways", headline: "⚠ Index rows missing", subtitle: "NIFTY 50 / INDIA VIX not in feed", reason: "" }); return; }
+    if (!nifty || !vixRow) { showDataPause("NIFTY 50 / INDIA VIX missing from feed"); return; }
     const spot = parseFloat(nifty.last), prev = parseFloat(nifty.previousClose), vix = parseFloat(vixRow.last);
     const [iR, dR, vR] = await Promise.allSettled([series("^NSEI", "1d", "5m", 20000), cachedDaily("^NSEI", "1mo"), cachedDaily("^INDIAVIX", "1y")]);
     const intra = iR.status === "fulfilled" ? iR.value : null, daily = dR.status === "fulfilled" ? dR.value : null;
@@ -849,7 +877,9 @@ async function tick() {
     } : null;
     const dir = a.score >= CFG.minScore ? "CE" : a.score <= -CFG.minScore ? "PE" : null;
     const live = sess.active || CFG.forceSignals;
-    const held = trackDir(dataBad || !live || regime.avoid ? null : dir);
+    let held = 0;
+    if (dataBad && live) { pauseDirectionTrack(); held = (state.dirTrack?.earnedMs || 0) / 60000; }
+    else held = trackDir(!live || regime.avoid ? null : dir);
     let view = gateView || { cls: "sideways", headline: "NO TRADE", subtitle: `Score ${a.score}`, parts: a.parts, reason: "Waiting for a qualified setup." };
     let active = state.setups[state.activeId];
     if (active && active.lifecycle === "ACTIVE" && !live) { invalidateSetup(active, "Signal window ended", null); active = null; }
@@ -876,7 +906,7 @@ async function tick() {
       gr.letter = gr.g >= 8.5 ? "A" : gr.g >= 7 ? "B" : gr.g >= 5.5 ? "C" : "D";
       const cooldown = setupBlockFor(dir);
       if (cooldown.block) view.banner = cooldown.why;
-      else if (blocked) view.banner = "Entry blocked near a key level.";
+      else if (blocked) view.banner = `Entry blocked near a key level · ${nxt.label} ${num(nxt.p, 1)} · ${room.toFixed(2)}% away (limit ${CFG.nearLevelPct.toFixed(2)}%).`;
       else if (gr.g < 7) view.banner = `Grade ${gr.letter} · waiting for A/B setup.`;
       else if (!CFG.forceSignals && held < CFG.confirmMin) view.banner = `Setup forming · ${Math.floor(held)}/${CFG.confirmMin} min`;
       else {
@@ -897,9 +927,14 @@ const sign=shown.dir==="CE"?1:-1,nxt=sign>0?above:below,room=nxt?Math.abs(nxt.p-
 const confirm=a.chg*sign>0.25&&a.vwap!=null&&(spot-a.vwap)*sign>0;
 const g=gradeOf(a.score,shown.dir,{regime,vixPct,sess,targetRoom:room,confirm}).g-(c.mtf.h1===-sign?1:0)-(c.mtf.m15===-sign?0.5:0)-(c.mtf.daily===-sign?0.5:0);
 const qualified=dir===shown.dir&&held>=CFG.confirmMin&&confirm&&g>=7&&(room==null||room>CFG.nearLevelPct);
-current.entryContext={id:shown.id,qualified,until:Math.min(Date.now()+45000,(sourceTime(nifty.timestamp)||0)+CFG.maxFeedAgeSec*1000,(sourceTime(vixRow.timestamp)||0)+CFG.maxFeedAgeSec*1000,(pcrState.at?.getTime()||0)+CFG.maxPcrAgeMin*60000)};
+current.entryContext={id:shown.id,qualified,levelBlocked:room!=null&&room<=CFG.nearLevelPct,levelReason:room!=null&&room<=CFG.nearLevelPct?`Entry blocked near a key level · ${nxt.label} ${num(nxt.p,1)} · ${room.toFixed(2)}% away (limit ${CFG.nearLevelPct.toFixed(2)}%).`:"",until:Math.min(Date.now()+45000,(sourceTime(nifty.timestamp)||0)+CFG.maxFeedAgeSec*1000,(sourceTime(vixRow.timestamp)||0)+CFG.maxFeedAgeSec*1000,(pcrState.at?.getTime()||0)+CFG.maxPcrAgeMin*60000)};
 if(!qualified||current.approval?.id!==shown.id)current.approval=null;
 }else{current.entryContext=null;current.approval=null;}
+    if (dataBad && live) {
+      const failures = rd.items.filter(i => !i.ok && !i.optional).map(i => i.label).join(" · ");
+      showDataPause(failures || "Required data unavailable", readinessHtml(rd, tooEarly, sess.t.mins));
+      setText("lastUpdated", ist().hms); return;
+    }
     if (shown) {
       const valid = shown.lifecycle === "ACTIVE", paused = valid && current.dataPaused;
       const invalid = !valid;
@@ -908,6 +943,8 @@ if(!qualified||current.approval?.id!==shown.id)current.approval=null;
         subtitle: `${shown.date} ${shown.createdHM} IST · original score ${shown.score ?? "—"} · current score ${a.score}`,
         letter: shown.letter, grade: shown.grade, setup: shown, parts: shown.parts || [], reason: shown.reason,
         banner: invalid ? `${shown.invalidReason || "Setup invalidated"} · ${shown.invalidMs ? ist(new Date(shown.invalidMs)).hms : "—"} IST · Spot ${num(shown.invalidSpot)}. Do not enter a fresh trade. If already in a position, follow your own exit rules.` : paused && regime.avoid ? regime.desc : paused ? "Wait for fresh, complete data and the signal window before entering." : dir !== shown.dir ? "CAUTION · Current score has weakened or changed. Original setup remains visible." : "" };
+      if (valid && !paused && current.entryContext?.levelBlocked) view.banner = current.entryContext.levelReason;
+      else if (paused && !dataBad && !regime.avoid && live) view.banner = "Fresh matching option quote required · new entry paused.";
       if (gateView) view.monitor = gateView.monitor;
     }
     
@@ -926,9 +963,8 @@ if(!qualified||current.approval?.id!==shown.id)current.approval=null;
       loadNiftyChart(range);
     }
   } catch (e) {
-    current.dataPaused = true;
     console.error("[signal-engine] tick failed:", e);
-    renderSignal({ cls: "sideways", headline: "⚠ Engine error", subtitle: String(e && e.message || e), reason: "See browser console (F12) for details." });
+    showDataPause("Refresh failed · " + String(e && e.message || e).slice(0, 100));
   } finally { busy = false; }
 }
 

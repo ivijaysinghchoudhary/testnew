@@ -58,6 +58,7 @@ const CFG = Object.assign({
   signalStartMin: 600,        // first signal at 10:00 IST (minutes after midnight) — nothing is generated earlier
   minCandles: 9,              // need at least 9 five-minute candles of TODAY (09:15–10:00) before signalling
   maxFeedAgeSec: 90,
+  triggerVolumeZ: 0.5, triggerMinSamples: 5, triggerMaxAgeMin: 10,
   maxPcrAgeMin: 30, maxSourceSkewSec: 60, maxSpotCandleGapPct: 0.3,          // NSE index feed must be fresher than this while the market is open
   earlyGradePenalty: 0.5      // grade deduction during the first 15 min of the window (10:00–10:15)
 }, window.DASH_CFG || {});
@@ -121,6 +122,50 @@ function loadState() {
 }
 let state = loadState();
 const saveState = () => { try { localStorage.setItem(ST_KEY, JSON.stringify(state)); } catch (e) { console.warn("Signal history could not be saved", e); } };
+const ARCHIVE_PREFIX = "marketDashboard.signalArchive.v1." + (SIGNAL_TEST_MODE ? "test." : "live.");
+function archivedSignals() {
+  const rows=[];
+  try {
+    for(let i=0;i<localStorage.length;i++) {
+      const key=localStorage.key(i);
+      if(!key?.startsWith(ARCHIVE_PREFIX)) continue;
+      try { const data=JSON.parse(localStorage.getItem(key)||"[]"); if(Array.isArray(data)) rows.push(...data); }
+      catch(e) { console.warn("Signal archive could not be read", key, e); }
+    }
+  } catch(e) { console.warn("Signal archive unavailable", e); }
+  return rows;
+}
+function signalRecordKey(r) { return r.id || `${r.date}|${r.createdHM||r.t}|${r.type}|${r.strike}`; }
+function allSignalRecords() {
+  const byId=new Map();
+  for(const r of [...archivedSignals(),...state.log]) if(r) byId.set(signalRecordKey(r),r);
+  return [...byId.values()].sort((a,b)=>String(a.date||"").localeCompare(String(b.date||"")) || (a.createdMs||0)-(b.createdMs||0));
+}
+function archiveCompletedDays(today) {
+  const days=new Map();
+  for(const r of state.log) {
+    if(!r?.date || !/^\d{4}-\d{2}-\d{2}$/.test(r.date) || r.date>=today || r.lifecycle==="ACTIVE") continue;
+    if(!days.has(r.date)) days.set(r.date,[]);
+    days.get(r.date).push(r);
+  }
+  const saved=new Set();
+  for(const [date,rows] of days) try {
+    const key=ARCHIVE_PREFIX+date, prior=JSON.parse(localStorage.getItem(key)||"[]");
+    if(!Array.isArray(prior)) throw Error("Invalid existing archive");
+    const merged=new Map(prior.map(r=>[signalRecordKey(r),r]));
+    for(const r of rows) merged.set(signalRecordKey(r),r);
+    const payload=JSON.stringify([...merged.values()]);
+    localStorage.setItem(key,payload);
+    if(localStorage.getItem(key)!==payload) throw Error("Archive verification failed");
+    for(const r of rows) saved.add(signalRecordKey(r));
+  } catch(e) { console.warn("Daily archive failed; records retained in signal history", date, e); }
+  if(saved.size) {
+    state.log=state.log.filter(r=>!saved.has(signalRecordKey(r)));
+    for(const [id,r] of Object.entries(state.setups)) if(saved.has(signalRecordKey(r)) && id!==state.activeId && id!==state.lastShownId) delete state.setups[id];
+    saveState();
+  }
+  return saved.size;
+}
 const saveTlog = () => { try { localStorage.setItem(TLOG_LS_KEY, JSON.stringify({ entries: tlogEntries })); } catch {} };
 function loadPcrHist() { const today = ist().date; try { const s = JSON.parse(localStorage.getItem(PCR_KEY) || "null"); if (s && s.date === today) return s; } catch {} return { date: today, pts: [] }; }
 let pcrHist = loadPcrHist();
@@ -137,6 +182,7 @@ function rollSignalDay() {
     if (s && s.lifecycle === "ACTIVE") invalidateSetup(s, "Trading day ended", null);
     state.date = today; state.activeId = null; state.lastShownId = null; state.dirTrack = null; saveState(); renderSigLog();
   }
+  if(archiveCompletedDays(today)) renderSigLog();
   if (pcrHist.date !== today) { pcrHist = { date: today, pts: [] }; savePcrHist(); drawPcrChart(); }
 }
 // ───────── Data helpers ─────────
@@ -371,12 +417,12 @@ function analyse(c) {
   if (iv && iv.c.length >= 8) {
     let pv = 0, vv = 0, sp = 0, n = 0;
     for (let i = 0; i < iv.c.length; i++) { if (iv.c[i] == null) continue; const tp = (iv.h[i] + iv.l[i] + iv.c[i]) / 3; const v = iv.v[i] || 0; pv += tp * v; vv += v; sp += tp; n++; }
-    vwap = vv > 0 ? pv / vv : sp / n;
+    vwap = positive(c.sessionVwap) ? c.sessionVwap : vv > 0 ? pv / vv : sp / n;
     const vd = (c.spot - vwap) / vwap * 100;
     const k = iv.c.length - 1, back = iv.c[Math.max(0, k - 6)];
     const slope = back ? (iv.c[k] - back) / back * 100 : 0;
     const tv = (vd > 0.08 ? 1 : vd < -0.08 ? -1 : 0) + (slope > 0.1 ? 1 : slope < -0.1 ? -1 : 0);
-    trendTxt = (vd >= 0 ? "Above" : "Below") + " VWAP " + sgn(vd) + "%";
+    trendTxt = (vd >= 0 ? "Above" : "Below") + (positive(c.sessionVwap) ? " ETF-VWAP proxy " : " price average ") + sgn(vd) + "%";
     add("Trend", tv, trendTxt, "Trend: price vs session average (VWAP proxy) ±1, plus the last ~30 min direction ±1.");
     const o0 = iv.o.find(x => x != null);
     if (o0) {
@@ -418,7 +464,7 @@ function minsLeftToday() { const m = ist().mins; return (m < 555 || m > 915) ? 3
 //   1σ(left) = daily expected move (VIX-based) × √(minutes left / 375)
 //   T1/T2/T3 = 0.35σ / 0.65σ / 1.0σ  (≈73% / 52% / 32% chance of being touched, random-walk estimate)
 // Anything beyond the next key level is pulled back to just inside it, and each target is priced after time decay.
-function targetPlan(dir, S, vix, levelPts, minsLeft) {
+function targetPlan(dir, S, vix, levelPts, minsLeft, levels = null) {
   const sigma = S * (vix / 100) * Math.sqrt(1 / 252) * Math.sqrt(minsLeft / 375);
   const raw = [0.35, 0.65, 1.0].map(f => f * sigma);
   let d = raw.slice(), capped = false;
@@ -426,7 +472,26 @@ function targetPlan(dir, S, vix, levelPts, minsLeft) {
     capped = true;
     d = [Math.min(raw[0], levelPts * 0.5), Math.min(raw[1], levelPts * 0.75), levelPts * 0.95];
   }
-  return { sigma, d, capped, minsLeft, probs: d.map(x => 2 * (1 - ncdf(x / sigma))), hold: [0.25, 0.5, 0.75].map(f => f * minsLeft) };
+  const sources = [];
+  if (Array.isArray(levels) && sigma > 0) {
+    const sign = dir === "CE" ? 1 : -1, minMove = Math.max(5, S*0.0005);
+    const candidates = levels.map(l=>({ move:(l.p-S)*sign, label:l.label })).filter(l=>l.move>=minMove)
+      .sort((a,b)=>a.move-b.move).filter((l,i,all)=>!i || l.move-all[i-1].move>=minMove);
+    const caps = [1.15,1.9,2.4].map(x=>x*sigma);
+    d = []; capped = false;
+    for (let i=0;i<3;i++) {
+      const lower = i ? d[i-1]+Math.max(minMove,sigma*0.12) : Math.min(minMove,caps[i]);
+      const cap = Math.max(lower,caps[i]);
+      const level = candidates.find(l=>l.move*0.95>=lower && l.move*0.95<=cap);
+      // T1 stays inside the nearest obstacle when it is within the session range.
+      const first = candidates[0];
+      if (i===0 && first && first.move*0.95 < lower && first.move*0.95 <= cap) {
+        d.push(first.move*0.95); sources.push(first.label); capped=true;
+      } else if (level) { d.push(level.move*0.95); sources.push(level.label); capped=true; }
+      else { d.push(Math.min(cap,Math.max(lower,raw[i]))); sources.push("expected move"); }
+    }
+  }
+  return { sigma, d, capped, sources, minsLeft, probs: d.map(x => 2 * (1 - ncdf(x / sigma))), hold: [0.25, 0.5, 0.75].map(f => f * minsLeft) };
 }
 
 // ───────── Strike selection ─────────
@@ -500,14 +565,14 @@ function makeSetup(dir, c, grade, reason, exp, levels, pick) {
   const T = Math.max(0.0005, (expiryMs(exp.apiDate) - Date.now()) / (365 * 864e5));
   const entry = quoteFor(dir,K,exp.apiDate)?.ask || round05(bs(S, K, T, iv, type));
   const nx = dir === "CE" ? levels.res : levels.sup;
-  const plan = targetPlan(dir, S, c.vix, nx ? Math.abs(nx.p - S) : null, minsLeftToday());
+  const plan = targetPlan(dir, S, c.vix, nx ? Math.abs(nx.p - S) : null, minsLeftToday(), levels.all);
   const tg = plan.d.map((d, i) => round05(bs(S + sgn * d, K, Math.max(0.0001, T - plan.hold[i] / (60 * 24 * 365)), iv, type)));
   const sl = round05(entry * (1 - CFG.slPct));
   const gain1 = entry > 0 ? tg[0] / entry - 1 : 0;
   const EM = S * iv * Math.sqrt(1 / 252);
   const lvlTxt = nx ? `${nx.label} ${Math.round(nx.p)}` : null;
   const basis = `Sized for the ${Math.round(plan.minsLeft)} min left in the session (1σ ≈ ±${Math.round(plan.sigma)} pts at VIX ${num(c.vix)}), priced after time decay. ` +
-    (plan.capped && lvlTxt ? `Capped just below ${dir === "CE" ? "resistance" : "support"} ${lvlTxt}. ` : lvlTxt ? `Next ${dir === "CE" ? "resistance" : "support"}: ${lvlTxt}. ` : "") +
+    (plan.sources.length ? `T1/T2/T3 sources: ${plan.sources.join(" / ")}. Further targets may require breaking earlier levels. ` : plan.capped && lvlTxt ? `Capped just below ${dir === "CE" ? "resistance" : "support"} ${lvlTxt}. ` : lvlTxt ? `Next ${dir === "CE" ? "resistance" : "support"}: ${lvlTxt}. ` : "") +
     `The % is the approximate chance Nifty touches that level (random-walk estimate, not a guarantee).` +
     (gain1 < 0.10 ? ` ⚠ T1 is only +${Math.round(gain1 * 100)}% — thin reward for the risk; consider skipping.` : "");
   return { id: "S" + Date.now(), dir, type, strike: K, expiry: exp.dateStr, expiryApi: exp.apiDate, createdMs: Date.now(), createdHM: ist().hm,
@@ -530,9 +595,9 @@ if(!s||s.lifecycle!=="ACTIVE"||state.activeId!==s.id||SIGNAL_TEST_MODE||!session
 const x=current.entryContext,q=quoteFor(s.dir,s.strike,s.expiryApi),now=Date.now();
 if(!x||x.id!==s.id||now>x.until||!q)return no("Fresh data and quote required");
 if(x.levelBlocked)return no("Entry blocked near a key level");
+if(!x.qualified)return no(x.reason || "Current setup needs confirmation");
 const age=now-s.createdMs;if(!Number.isFinite(age)||age<0)return no("Invalid signal time");
 if(age<90000)return {allowed:true,q,label:"Fresh entry · "+Math.ceil((90000-age)/1000)+"s"};
-if(!x.qualified)return no("Current direction needs confirmation");
 if(age<300000)return {allowed:true,q,label:"Confirmed entry · "+Math.ceil((300000-age)/1000)+"s"};
 if(current.approval?.id===s.id && now>=current.approval.at && now-current.approval.at<90000)return {allowed:true,q,label:"Reassessed entry"};
 return {allowed:false,reassess:true,label:"Monitoring only · reassess entry"};}
@@ -569,7 +634,7 @@ function renderSignal(v) {
   const pn = $("probNum"); if (pn) pn.style.color = col;
   const arc = $("probArc"); if (arc) { arc.style.strokeDashoffset = 176 * (1 - (g || 0) / 10); arc.setAttribute("stroke", col); }
   const pb = $("probBar"); if (pb) { pb.style.width = ((g || 0) * 10) + "%"; pb.style.background = col; }
-  const pl = $("probLabel"); if (pl) { pl.textContent = g == null ? "Grading setup..." : `Grade ${v.letter} · ${g.toFixed(1)}/10`; pl.style.color = col; pl.title = "Grade: 3.5 + 0.9 × |score|, adjusted for volatility, time of day, room to the next level and trend confirmation. A ≥ 8.5, B 7–8.4, C 5.5–6.9, D < 5.5. Only A/B setups are logged."; }
+  const pl = $("probLabel"); if (pl) { pl.textContent = g == null ? "Grading setup..." : `Grade ${v.letter} · ${g.toFixed(1)}/10`; pl.style.color = col; pl.title = "Setup quality combines trend, expiry, estimated reward/risk and candle confirmation. Provisional plans may show a directional grade. Grades are not win probabilities."; }
   setHTML("probBreakdown", (v.parts || []).map(p => `<span class="prob-pill ${p.cls}" title="${esc(p.tip || "")}" style="cursor:help">${esc(p.t)}</span>`).join(""));
 
   const s = v.setup;
@@ -590,7 +655,7 @@ function renderSignal(v) {
     el.innerHTML = `₹${s.t[i].toFixed(2)}${gain != null ? ` <span style="color:#22c55e;font-size:0.62rem">+${gain}%</span>` : ""}<div style="font-size:0.56rem;font-weight:500;color:var(--muted2);line-height:1.4">${esc(sub)}</div>`;
   });
   setText("sigTargetBasis", s ? "Target basis: " + s.basis : "Target basis: waiting for a setup…");
-  setText("sigSL", s ? `🛑 Stop Loss: ₹${s.sl.toFixed(2)} (planned, locked)` : "🛑 Stop Loss: —");
+  setText("sigSL", s ? `🛑 Stop Loss: ₹${s.sl.toFixed(2)} (${s.lifecycle === "WATCH" || s.lifecycle === "PROVISIONAL" ? "estimate" : "planned, locked"})` : "🛑 Stop Loss: —");
   if (s) {
     const rrPrem = (s.entry > s.sl) ? ((s.t[0] - s.entry) / (s.entry - s.sl)).toFixed(2) : "—";
     const ivVal = s.iv || (v.ctx && v.ctx.vix) || null;
@@ -598,7 +663,7 @@ function renderSignal(v) {
     const ivCol = ivVal == null ? "var(--muted)" : ivVal < 15 ? "#22c55e" : ivVal < 20 ? "#f59e0b" : "#ef4444";
     const pcrCol = pcrVal == null ? "var(--muted)" : pcrVal >= 1.1 ? "#22c55e" : pcrVal >= 0.85 ? "#f59e0b" : "#ef4444";
     const metricsHtml = `Prem R:R <b>1:${rrPrem}</b> | <span style="color:${ivCol};font-weight:700">IV proxy ${ivVal != null ? ivVal.toFixed(1) + "%" : "—"}</span> | <span style="color:${pcrCol};font-weight:700">PCR ${pcrVal != null ? pcrVal.toFixed(2) : "—"}</span>`;
-    setHTML("sigEntryNote", `${metricsHtml}<br><span style="color:var(--muted)">Premium is a <b>model estimate</b> (Black-Scholes at VIX IV), not a live quote. Enter your real fill below.</span>`);
+    setHTML("sigEntryNote", `${metricsHtml}<br><span style="color:var(--muted)">${s.lifecycle === "WATCH" || s.lifecycle === "PROVISIONAL" ? "Preview only. Prices and targets are estimates; entry is disabled." : "Targets use a Black-Scholes estimate with VIX as an IV proxy. Enter your real fill below."}</span>`);
     setText("sigReason", (v.reason ? v.reason + " · " : "") + `Prem R:R 1:${rrPrem} | IV proxy ${ivVal != null ? ivVal.toFixed(1) + "%" : "—"} | PCR ${pcrVal != null ? pcrVal.toFixed(2) : "—"}`);
   } else {
     setHTML("sigEntryNote", "");
@@ -635,12 +700,13 @@ function renderRegime(r) {
 }
 function renderSigLog() {
   const el = $("sigLog"); if (!el) return;
-  el.innerHTML = state.log.length ? state.log.slice().reverse().map(r => `<div class="sig-log-row"><span>${esc(r.date || "—")} ${esc(r.createdHM || r.t || "")} · <b>BUY ${esc(r.type)} ${esc(r.strike)}</b> · ${esc(r.lifecycle || "ARCHIVED")}</span><span>${esc(r.letter)} ${num(r.grade, 1)} · ₹${num(r.entry)}${r.invalidReason ? " · " + esc(r.invalidReason) : ""}</span></div>`).join("") : `<div style="padding:8px;color:var(--muted)">No signals recorded yet</div>`;
+  const records=allSignalRecords();
+  el.innerHTML = records.length ? records.slice().reverse().map(r => `<div class="sig-log-row"><span>${esc(r.date || "—")} ${esc(r.createdHM || (typeof r.t === "string" ? r.t : ""))} · <b>BUY ${esc(r.type || r.dir)} ${esc(r.strike)}</b> · ${esc(r.expiry || "")} · ${esc(r.lifecycle || "ARCHIVED")}</span><span>${esc(r.letter)} ${num(r.grade, 1)} · Entry ₹${num(r.entry)} · SL ₹${num(r.sl)} · T1/T2/T3 ${esc((Array.isArray(r.t)?r.t:[]).map(x=>"₹"+num(x)).join(" / "))}${r.invalidReason ? " · " + esc(r.invalidReason) : ""}</span></div>`).join("") : `<div style="padding:8px;color:var(--muted)">No signals recorded yet</div>`;
 }
 window.exportSignalHistoryCSV = () => {
-  const fields = ["date","createdHM","id","dir","strike","expiry","lifecycle","letter","grade","spotAtPlan","score","vix","pcr","entry","sl","targets","mfePct","maePct","timeToT1Min","mtf","reason","invalidReason","invalidMs","invalidSpot"];
+  const fields = ["date","createdHM","createdMs","id","dir","strike","expiry","lifecycle","letter","grade","strategyVersion","directionalGrade","quality","spotAtPlan","score","vix","pcr","entry","sl","t1","t2","t3","t1Spot","t2Spot","t3Spot","quoteSnapshot","sourceTimes","mtf","mfePct","maePct","timeToT1Min","reason","invalidReason","invalidMs","invalidSpot"];
   const cell = v => { let t = String(v ?? ""); if (/^[=+@\-\t\r]/.test(t) && typeof v !== "number") t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
-  const rows = state.log.map(r => fields.map(k => cell(k === "targets" ? (r.t || []).join(" / ") : k === "mfePct" || k === "maePct" ? r.metrics?.[k] : k === "timeToT1Min" ? (r.metrics?.t1Ms ? (r.metrics.t1Ms-r.createdMs)/60000 : "") : k === "mtf" ? JSON.stringify(r.mtf || {}) : k === "invalidMs" && r[k] ? new Date(r[k]).toISOString() : r[k])).join(","));
+  const rows = allSignalRecords().map(r => fields.map(k => cell(/^t[123]$/.test(k) ? (Array.isArray(r.t)?r.t[Number(k[1])-1]:"") : /^t[123]Spot$/.test(k) ? r.tpts?.[Number(k[1])-1] : k === "dir" ? r.dir || r.type : k === "mfePct" || k === "maePct" ? r.metrics?.[k] : k === "timeToT1Min" ? (r.metrics?.t1Ms ? (r.metrics.t1Ms-r.createdMs)/60000 : "") : k === "mtf" || k === "quality" || k === "quoteSnapshot" || k === "sourceTimes" ? JSON.stringify(r[k] || {}) : k === "invalidMs" && r[k] ? new Date(r[k]).toISOString() : r[k])).join(","));
   const url = URL.createObjectURL(new Blob([fields.join(",") + "\n" + rows.join("\n")], { type: "text/csv;charset=utf-8" }));
   const a = document.createElement("a"); a.href = url; a.download = "nifty-signals-" + ist().date + ".csv"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
@@ -657,7 +723,31 @@ function renderTlog() {
   setText("tlog-total", tlogEntries.length); setText("tlog-open", o); setText("tlog-wins", w); setText("tlog-losses", l);
   setText("tlog-winrate", w + l ? Math.round(w / (w + l) * 100) + "%" : "—");
   setText("tlogStorageStatus", "✓ Saved locally");
+  renderTradeReview();
 }
+function tradeReview(entries, cost = null) {
+  const rows = entries.filter(e=>e.status==="CLOSED" && e.plan?.strategyVersion==="candle-quality-v1" &&
+    positive(Number(e.entryPrice)) && positive(Number(e.exitPrice))).map(e=>({
+      dir:e.plan.dir, grade:e.plan.letter, pct:(Number(e.exitPrice)-Number(e.entryPrice)-(cost??0))/Number(e.entryPrice)*100,
+      unit:Number(e.exitPrice)-Number(e.entryPrice)-(cost??0) }));
+  function stats(xs) {
+    const n=xs.length;
+    return { n, wins:xs.filter(x=>x.unit>0).length, meanPct:n?xs.reduce((a,x)=>a+x.pct,0)/n:0,
+      meanUnit:n?xs.reduce((a,x)=>a+x.unit,0)/n:0 };
+  }
+  return { total:stats(rows), groups:[...new Set(rows.map(r=>`${r.dir} ${r.grade}`))].sort()
+    .map(key=>({key,...stats(rows.filter(r=>`${r.dir} ${r.grade}`===key))})) };
+}
+function renderTradeReview() {
+  const out=$("tradeReview"), input=$("reviewCost"); if(!out||!input)return;
+  const raw=input.value.trim(), cost=raw!=="" && input.checkValidity() && Number.isFinite(Number(raw)) && Number(raw)>=0 ? Number(raw) : null;
+  const r=tradeReview(tlogEntries,cost);
+  if(!r.total.n){out.textContent="No completed trades for this strategy yet.";return;}
+  const line=(label,s)=>`${label} · n=${s.n} · wins ${num(100*s.wins/s.n,1)}% · mean ${num(s.meanPct,2)}% · ₹${num(s.meanUnit,2)}/unit`;
+  out.textContent=[cost===null?"Gross results · costs excluded":"Net of supplied costs · one unit per trade",line("All",r.total),
+    ...r.groups.map(g=>line(g.key,g)),"Small samples and manually selected fills can be misleading. This is not an out-of-sample backtest."].join("\n");
+}
+window.renderTradeReview=renderTradeReview;
 window.tlogDelete = id => { if (!confirm("Delete this log entry?")) return; tlogEntries = tlogEntries.filter(e => e.id !== id); saveTlog(); renderTlog(); renderOpenPos(current.spot); };
 function closeEntry(e, price, why) {
   e.exitPrice = +price.toFixed(2);
@@ -760,6 +850,69 @@ function completedBars(intra, date) {
     seen.add(t); bars.push({ t, o, h, l, c });
   });
   return bars.sort((a,b) => a.t-b.t);
+}
+let volumeProxy = null, volumeProxyAt = 0, volumeProxyBusy = false;
+async function refreshVolumeProxy() {
+  if (volumeProxyBusy || Date.now() - volumeProxyAt < 60000) return;
+  volumeProxyBusy = true; volumeProxyAt = Date.now();
+  try { volumeProxy = await series("NIFTYBEES.NS", "1mo", "5m", 20000); }
+  catch (e) { volumeProxy = null; console.warn("NIFTYBEES volume proxy unavailable", e); }
+  finally { volumeProxyBusy = false; }
+}
+function sessionProxyVwap(intra, proxy, date) {
+  if (!proxy?.ts || !proxy?.v) return null;
+  const bars=completedBars(intra,date), volumes=new Map();
+  proxy.ts.forEach((t,i)=>{if(positive(proxy.v[i]))volumes.set(t,proxy.v[i]);});
+  const aligned=bars.filter(b=>positive(volumes.get(b.t)));
+  if (!bars.length || aligned.length < bars.length*0.8) return null;
+  const total=aligned.reduce((s,b)=>s+volumes.get(b.t),0);
+  return aligned.reduce((s,b)=>s+(b.h+b.l+b.c)/3*volumes.get(b.t),0)/total;
+}
+// NIFTY itself has no traded volume. Align ETF volume by exact candle start.
+function candleTrigger(intra, proxy, date, dir, levels, spot) {
+  const no = reason => ({ ok: false, reason });
+  const bars = completedBars(intra, date), last = bars.at(-1), prev = bars.at(-2);
+  if (!last || !prev || last.t - prev.t !== 300000 || Date.now() - last.t - 300000 > CFG.triggerMaxAgeMin * 60000)
+    return no("Latest completed 5m candles missing or stale");
+  if (!proxy?.ts || !proxy?.v) return no("NIFTYBEES volume proxy unavailable");
+  const volumes = new Map();
+  proxy.ts.forEach((t,i) => { if (positive(proxy.v[i])) volumes.set(t, proxy.v[i]); });
+  const v = volumes.get(last.t), minute = ist(new Date(last.t)).mins;
+  const samples = [...volumes].filter(([t]) => t < last.t && istDateOf(t) < date && ist(new Date(t)).mins === minute)
+    .sort((a,b) => b[0]-a[0]).slice(0,20).map(x=>x[1]);
+  if (!positive(v) || samples.length < CFG.triggerMinSamples) return no("Insufficient same-time NIFTYBEES volume history");
+  const mean = samples.reduce((a,b)=>a+b,0)/samples.length;
+  const sd = Math.sqrt(samples.reduce((a,b)=>a+(b-mean)**2,0)/samples.length);
+  if (!positive(sd)) return no("Volume variation unavailable");
+  const z = (v-mean)/sd;
+  const vwap = sessionProxyVwap(intra,proxy,date);
+  if (!positive(vwap)) return no("Insufficient aligned volume for VWAP proxy");
+  const sign = dir === "CE" ? 1 : -1;
+  const candleOK = (last.c-last.o)*sign > 0, trendOK = (last.c-vwap)*sign > 0;
+  const broken = (levels || []).filter(l=>!["Day High","Day Low"].includes(l.label) &&
+    (prev.c-l.p)*sign <= 0 && (last.c-l.p)*sign > 0 && (spot-l.p)*sign > 0)
+    .sort((a,b)=>Math.abs(spot-a.p)-Math.abs(spot-b.p))[0];
+  const volumeOK = z >= CFG.triggerVolumeZ;
+  const ok = candleOK && (trendOK || !!broken) && volumeOK;
+  const detail = broken ? `Fresh break of ${broken.label} ${num(broken.p,1)}` : "Session VWAP proxy";
+  return { ok, z, vwap, barTime:last.t, broken:broken?.label || null,
+    reason: !candleOK ? "5m candle opposes direction" : !volumeOK ? `Volume z ${z.toFixed(2)} < ${CFG.triggerVolumeZ}` :
+      !trendOK && !broken ? "5m close lacks VWAP alignment or fresh break" : `${detail} · 5m volume z ${z.toFixed(2)} (ETF proxy)` };
+}
+// Quality is separate from the directional score. R:R uses estimated targets.
+function setupQuality(dir, mtf, dte, rr, trigger) {
+  const sign = dir === "CE" ? 1 : -1;
+  const trend = [mtf.m15,mtf.h1,mtf.daily].reduce((n,x)=>n+(x===sign ? 1 : 0),0);
+  const trendPts = trend === 3 ? 4 : trend === 2 ? 3 : trend === 1 ? 1 : 0;
+  const dtePts = dte >= 3 && dte <= 7 ? 2 : dte > 1 ? 1 : 0;
+  const rrPts = rr >= 2 ? 2 : rr >= 1.5 ? 1.5 : rr >= 1 ? 1 : 0;
+  const triggerPts = trigger.ok ? 2 : 0;
+  return { score: trendPts+dtePts+rrPts+triggerPts, trendPts, dtePts, rrPts, triggerPts };
+}
+function planQuality(plan, dir, mtf, trigger) {
+  const risk = plan.entry-plan.sl, rr = risk > 0 ? (plan.t[0]-plan.entry)/risk : 0;
+  const q = setupQuality(dir, mtf, plan.dte, rr, trigger);
+  return { ...q, rr, letter:q.score >= 8.5 ? "A" : q.score >= 7 ? "B" : q.score >= 5.5 ? "C" : "D" };
 }
 function trendContext(intra, daily, date) {
   const bars = completedBars(intra, date);
@@ -879,12 +1032,12 @@ async function tick() {
     const nifty = findIndex(rows, "NIFTY 50"), vixRow = findIndex(rows, "INDIA VIX"), n100 = findIndex(rows, "NIFTY 100");
     if (!nifty || !vixRow) { showDataPause("NIFTY 50 / INDIA VIX missing from feed"); return; }
     const spot = parseFloat(nifty.last), prev = parseFloat(nifty.previousClose), vix = parseFloat(vixRow.last);
-    const [iR, dR, vR] = await Promise.allSettled([series("^NSEI", "1d", "5m", 20000), cachedDaily("^NSEI", "1mo"), cachedDaily("^INDIAVIX", "1y")]);
+    const [iR, dR, vR] = await Promise.allSettled([series("^NSEI", "1d", "5m", 20000), cachedDaily("^NSEI", "3mo"), cachedDaily("^INDIAVIX", "1y")]);
     const intra = iR.status === "fulfilled" ? iR.value : null, daily = dR.status === "fulfilled" ? dR.value : null;
     const vixPct = vR.status === "fulfilled" ? vixPercentile(vix, vR.value) : null;
     const dataNote = [iR, dR, vR].some(r => r.status === "rejected") ? "Limited data: " + [["intraday", iR], ["daily levels", dR], ["VIX history", vR]].filter(x => x[1].status === "rejected").map(x => x[0]).join(", ") + " unavailable." : "";
 
-    const c = { spot, prev, vix, vixPct, pcr: sess.open && pcrState.at && isSessionTimestamp(pcrState.at.getTime(),sess.t.date) && Date.now() - pcrState.at.getTime() <= 30 * 60000 ? pcrState.value : null, intra, adv: n100 ? parseInt(n100.advances) || 0 : null, dec: n100 ? parseInt(n100.declines) || 0 : null, unch: n100 ? parseInt(n100.unchanged) || 0 : null };
+    const c = { spot, prev, vix, vixPct, sessionVwap:sessionProxyVwap(intra,volumeProxy,sess.t.date), pcr: sess.open && pcrState.at && isSessionTimestamp(pcrState.at.getTime(),sess.t.date) && Date.now() - pcrState.at.getTime() <= 30 * 60000 ? pcrState.value : null, intra, adv: n100 ? parseInt(n100.advances) || 0 : null, dec: n100 ? parseInt(n100.declines) || 0 : null, unch: n100 ? parseInt(n100.unchanged) || 0 : null };
     current.spot = spot;
     const a = analyse(c); c.score = a.score; c.parts = a.parts; c.mtf = trendContext(intra, daily, sess.t.date);
     const regime = regimeOf(vix, vixPct, sess.t.date);
@@ -907,6 +1060,7 @@ async function tick() {
     } : null;
     const dir = a.score >= CFG.minScore ? "CE" : a.score <= -CFG.minScore ? "PE" : null;
     const live = sess.active || CFG.forceSignals;
+    const trigger = dir ? candleTrigger(intra, volumeProxy, sess.t.date, dir, lv, spot) : { ok:false, reason:"No directional bias" };
     if (pendingValidation && (Date.now() - pendingValidation.at > PREVIEW_MAX_AGE_MS || pendingValidation.dir !== dir || !live || regime.avoid)) pendingValidation = null;
     let held = 0;
     if (dataBad && live) { pauseDirectionTrack(); held = (state.dirTrack?.earnedMs || 0) / 60000; }
@@ -928,23 +1082,33 @@ async function tick() {
       const sgn = dir === "CE" ? 1 : -1, nxt = dir === "CE" ? above : below;
       const room = nxt ? Math.abs(nxt.p - spot) / spot * 100 : null;
       const blocked = room != null && room <= CFG.nearLevelPct;
-      const confirm = a.chg * sgn > 0.25 && a.vwap != null && (spot - a.vwap) * sgn > 0;
+      const confirm = (trigger.ok && !!trigger.broken) || (a.chg * sgn > 0.25 && a.vwap != null && (spot - a.vwap) * sgn > 0);
       const gr = setupGrade(a, dir, c, { regime, vixPct, sess, targetRoom: room, confirm });
       const cooldown = setupBlockFor(dir);
       if (cooldown.block) view.banner = cooldown.why;
       else if (blocked) view.banner = `Entry blocked near a key level · ${nxt.label} ${num(nxt.p, 1)} · ${room.toFixed(2)}% away (limit ${CFG.nearLevelPct.toFixed(2)}%).`;
       else if (gr.g < 7) view.banner = `Grade ${gr.letter} · waiting for A/B setup.`;
+      else if (!confirm) view.banner = "Watch only · directional momentum and VWAP alignment required.";
+      else if (!trigger.ok) view.banner = `Watch only · ${trigger.reason}`;
       else if (!CFG.forceSignals && held < CFG.confirmMin) view.banner = `Setup forming · ${Math.floor(held)}/${CFG.confirmMin} min`;
       else {
         const exp = getTargetExpiry(), pick = chooseStrike(dir, { S: spot, vix, exp, grade: gr, room, regime, levelPts: nxt ? Math.abs(nxt.p - spot) : null });
         const quote=quoteFor(dir,pick.rec.K,exp.apiDate);
         if(pendingValidation && !newerPair(pendingValidation.sources, sourcePair(nifty, vixRow))) view.banner="Provisional setup · waiting for a newer Worker source timestamp.";
         else if(!quote){view.banner="Fresh liquid option quote required. "+(optionBookError||"Selected strike has no matching quote.");} else {
-        const reason = `Timeframes 15m/1h/daily: ${JSON.stringify(c.mtf)}. ${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc}`;
-        active = makeSetup(dir, c, gr, reason, exp, { res: above, sup: below }, pick);
+        const reason = `Timeframes 15m/1h/daily: ${JSON.stringify(c.mtf)}. ${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${trigger.reason}. ${regime.desc}`;
+        const plan = makeSetup(dir, c, gr, reason, exp, { res: above, sup: below, all: lv }, pick);
+        const quality = planQuality(plan, dir, c.mtf, trigger);
+        if (!(quality.rr >= 1) || quality.score < 7) { view.banner = `Watch only · quality ${quality.score.toFixed(1)}/10 · estimated T1 R:R ${quality.rr.toFixed(2)} (requires ≥1).`; }
+        else {
+        active = { ...plan, strategyVersion:"candle-quality-v1", directionalGrade:gr.g, grade:quality.score, letter:quality.letter, quality,
+          quoteSnapshot:{bid:quote.bid,ask:quote.ask,spread:quote.spread,volume:quote.volume,oi:quote.oi,sourceMs:quote.at},
+          sourceTimes:{spot:sourceTime(nifty.timestamp),vix:sourceTime(vixRow.timestamp),pcr:pcrState.at?.getTime()||null},
+          reason:plan.reason + ` · Quality ${quality.score.toFixed(1)}/10 (trend ${quality.trendPts}/4, DTE ${quality.dtePts}/2, estimated R:R ${quality.rr.toFixed(2)}, trigger ${quality.triggerPts}/2)` };
         pendingValidation = null;
         state.setups[active.id] = active; state.activeId = active.id; state.lastShownId = active.id; state.log.push(active); saveState(); renderSigLog();
-        notify(`BUY ${dir} ${active.strike}`, `Grade ${gr.letter} · estimated ₹${active.entry.toFixed(2)}`);
+        notify(`BUY ${dir} ${active.strike}`, `Grade ${active.letter} · estimated ₹${active.entry.toFixed(2)}`);
+        }
       }
       }
     }
@@ -952,10 +1116,13 @@ async function tick() {
     current.setupKey = shown ? shown.id : null; current.dataPaused = dataBad || !live || regime.avoid || SIGNAL_TEST_MODE || !!(shown && shown.lifecycle==="ACTIVE" && !quoteFor(shown.dir,shown.strike,shown.expiryApi));
     if(shown&&!current.dataPaused){
 const sign=shown.dir==="CE"?1:-1,nxt=sign>0?above:below,room=nxt?Math.abs(nxt.p-spot)/spot*100:null;
-const confirm=a.chg*sign>0.25&&a.vwap!=null&&(spot-a.vwap)*sign>0;
+const confirm=(dir===shown.dir&&trigger.ok&&!!trigger.broken)||(a.chg*sign>0.25&&a.vwap!=null&&(spot-a.vwap)*sign>0);
 const g=gradeOf(a.score,shown.dir,{regime,vixPct,sess,targetRoom:room,confirm}).g-(c.mtf.h1===-sign?1:0)-(c.mtf.m15===-sign?0.5:0)-(c.mtf.daily===-sign?0.5:0);
-const qualified=dir===shown.dir&&held>=CFG.confirmMin&&confirm&&g>=7&&(room==null||room>CFG.nearLevelPct);
-current.entryContext={id:shown.id,qualified,levelBlocked:room!=null&&room<=CFG.nearLevelPct,levelReason:room!=null&&room<=CFG.nearLevelPct?`Entry blocked near a key level · ${nxt.label} ${num(nxt.p,1)} · ${room.toFixed(2)}% away (limit ${CFG.nearLevelPct.toFixed(2)}%).`:"",until:Math.min(Date.now()+45000,(sourceTime(nifty.timestamp)||0)+CFG.maxFeedAgeSec*1000,(sourceTime(vixRow.timestamp)||0)+CFG.maxFeedAgeSec*1000,(pcrState.at?.getTime()||0)+CFG.maxPcrAgeMin*60000)};
+const ask=quoteFor(shown.dir,shown.strike,shown.expiryApi)?.ask, risk=ask-shown.sl;
+const rr=risk>0?(shown.t[0]-ask)/risk:0, quality=setupQuality(shown.dir,c.mtf,shown.dte,rr,trigger);
+const qualified=dir===shown.dir&&held>=CFG.confirmMin&&confirm&&g>=7&&trigger.ok&&rr>=1&&quality.score>=7&&(room==null||room>CFG.nearLevelPct);
+const entryReason=!trigger.ok?trigger.reason:rr<1?`Estimated T1 R:R ${rr.toFixed(2)} < 1`:quality.score<7?`Setup quality ${quality.score.toFixed(1)}/10`:"Current direction needs confirmation";
+current.entryContext={id:shown.id,qualified,reason:entryReason,levelBlocked:room!=null&&room<=CFG.nearLevelPct,levelReason:room!=null&&room<=CFG.nearLevelPct?`Entry blocked near a key level · ${nxt.label} ${num(nxt.p,1)} · ${room.toFixed(2)}% away (limit ${CFG.nearLevelPct.toFixed(2)}%).`:"",until:Math.min(Date.now()+45000,(sourceTime(nifty.timestamp)||0)+CFG.maxFeedAgeSec*1000,(sourceTime(vixRow.timestamp)||0)+CFG.maxFeedAgeSec*1000,(pcrState.at?.getTime()||0)+CFG.maxPcrAgeMin*60000)};
 if(!qualified||current.approval?.id!==shown.id)current.approval=null;
 }else{current.entryContext=null;current.approval=null;}
     if (dataBad && live) {
@@ -971,7 +1138,7 @@ if(!qualified||current.approval?.id!==shown.id)current.approval=null;
           if (!pendingValidation || pendingValidation.strike !== pick.rec.K || pendingValidation.expiry !== exp.apiDate) {
             pendingValidation = { dir, strike: pick.rec.K, expiry: exp.apiDate, sources: sourcePair(nifty, vixRow), at: Date.now() };
           }
-          preview = { ...makeSetup(dir, c, gr, "Provisional score from delayed source data. Confirmation and entry checks are pending.", exp, { res: above, sup: below }, pick), lifecycle: "PROVISIONAL", metrics: null };
+          preview = { ...makeSetup(dir, c, gr, "Provisional score from delayed source data. Confirmation and entry checks are pending.", exp, { res: above, sup: below, all: lv }, pick), lifecycle: "PROVISIONAL", metrics: null };
         } else pendingValidation = null;
       } else if (!active) pendingValidation = null;
       showDataPause(failures || "Required data unavailable", readinessHtml(rd, tooEarly, sess.t.mins), preview);
@@ -985,7 +1152,7 @@ if(!qualified||current.approval?.id!==shown.id)current.approval=null;
       if (gr.g >= 7 && (room == null || room > CFG.nearLevelPct) && !setupBlockFor(dir).block) {
         const exp = getTargetExpiry(), pick = chooseStrike(dir, { S: spot, vix, exp, grade: gr, room, regime, levelPts: next ? Math.abs(next.p - spot) : null });
         if (pick.rec.K === pendingValidation.strike && exp.apiDate === pendingValidation.expiry) {
-          const preview = { ...makeSetup(dir, c, gr, "Provisional plan recalculated from the latest response.", exp, { res: above, sup: below }, pick), lifecycle: "PROVISIONAL", metrics: null };
+          const preview = { ...makeSetup(dir, c, gr, "Provisional plan recalculated from the latest response.", exp, { res: above, sup: below, all: lv }, pick), lifecycle: "PROVISIONAL", metrics: null };
           current.setupKey = null; current.dataPaused = true; current.entryContext = null; current.approval = null;
           renderSignal({ cls: "wait", headline: `PROVISIONAL · ${dir} · DO NOT ENTER`, subtitle: "Waiting for full confirmation and entry checks",
             letter: gr.letter, grade: gr.g, setup: preview, parts: c.parts, reason: preview.reason,
@@ -994,6 +1161,20 @@ if(!qualified||current.approval?.id!==shown.id)current.approval=null;
         }
         pendingValidation = null;
       }
+    }
+    if (!active && !pendingValidation && live && dir && !regime.avoid && !dataBad && !tooEarly) {
+      const next = dir === "CE" ? above : below, room = next ? Math.abs(next.p-spot)/spot*100 : null;
+      const directional = setupGrade(a, dir, c, { regime, vixPct, sess, targetRoom:room, confirm:false });
+      const exp = getTargetExpiry(), pick = chooseStrike(dir, { S:spot, vix, exp, grade:directional, room, regime, levelPts:next?Math.abs(next.p-spot):null });
+      const plan = makeSetup(dir, c, directional, "Directional watch. Entry requires a completed candle, volume, quality and a fresh option quote.", exp, { res: above, sup: below, all: lv }, pick);
+      const quality = planQuality(plan, dir, c.mtf, trigger);
+      const preview = { ...plan, lifecycle:"WATCH", grade:quality.score, letter:quality.letter, metrics:null };
+      current.setupKey=null; current.dataPaused=true; current.entryContext=null; current.approval=null;
+      renderSignal({ cls:"wait", headline:`${dir === "CE" ? "BULLISH" : "BEARISH"} WATCH · DO NOT ENTER`,
+        subtitle:`Directional score ${a.score} · indicative quality ${quality.score.toFixed(1)}/10`,
+        letter:quality.letter, grade:quality.score, setup:preview, parts:a.parts, reason:preview.reason,
+        banner:view.banner || `Watch only · ${trigger.reason}`, monitor:readinessHtml(rd, tooEarly, sess.t.mins) });
+      setText("lastUpdated", ist().hms); return;
     }
     if (shown) {
       const valid = shown.lifecycle === "ACTIVE", paused = valid && current.dataPaused;
@@ -1004,6 +1185,10 @@ if(!qualified||current.approval?.id!==shown.id)current.approval=null;
         letter: shown.letter, grade: shown.grade, setup: shown, parts: shown.parts || [], reason: shown.reason,
         banner: invalid ? `${shown.invalidReason || "Setup invalidated"} · ${shown.invalidMs ? ist(new Date(shown.invalidMs)).hms : "—"} IST · Spot ${num(shown.invalidSpot)}. Do not enter a fresh trade. If already in a position, follow your own exit rules.` : paused && regime.avoid ? regime.desc : paused ? "Wait for fresh, complete data and the signal window before entering." : dir !== shown.dir ? "CAUTION · Current score has weakened or changed. Original setup remains visible." : "" };
       if (valid && !paused && current.entryContext?.levelBlocked) view.banner = current.entryContext.levelReason;
+      else if (valid && !paused && current.entryContext && !current.entryContext.qualified) {
+        view.headline = `WATCH · ${shown.dir} · ENTRY PAUSED`;
+        view.banner = current.entryContext.reason;
+      }
       else if (paused && !dataBad && !regime.avoid && live) view.banner = "Fresh matching option quote required · new entry paused.";
       if (gateView) view.monitor = gateView.monitor;
     }
@@ -1043,6 +1228,7 @@ function boot() {
   function pump() {
     const now=Date.now(),sess=session();
     if(sess.open!==wasOpen){dataAt=0;pcrAt=0;wasOpen=sess.open;}
+    if(sess.open && !volumeProxyBusy && now-volumeProxyAt>=60000) refreshVolumeProxy().finally(()=>{dataAt=0;});
     if(!sess.open && pcrState.at){pcrState={value:null,at:null,src:null,err:null};window.DASH_PCR=null;renderPcr();}
     if(sess.open && now>=bookAt && !bookBusy){bookBusy=true;bookAt=now+30000;refreshOptionBook().finally(()=>{bookBusy=false;dataAt=0;});}
     if(sess.open && now>=pcrAt && !pcrBusy){
@@ -1111,7 +1297,7 @@ window.runSignalReplay=async input=>{
     if(SIGNAL_TEST_MODE) throw Error("Open production mode to replay production history.");
     if(file.size>5000000) throw Error("CSV must be under 5 MB.");
     const bars=replayCandles(await file.text()),counts={};
-    const results=state.log.map(s=>({s,r:replayOne(s,bars)})).filter(x=>x.r);
+    const results=allSignalRecords().map(s=>({s,r:replayOne(s,bars)})).filter(x=>x.r);
     results.forEach(({r})=>{counts[r.outcome]=(counts[r.outcome]||0)+1});
     out.textContent=results.length?Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")+"\n"+results.map(({s,r})=>s.date+" "+s.createdHM+" "+s.dir+" · "+r.outcome+" · MFE "+num(r.mfe)+"% / MAE "+num(r.mae)+"%").join("\n"):"No complete signal records.";
   } catch(e){out.textContent="Replay failed: "+e.message}

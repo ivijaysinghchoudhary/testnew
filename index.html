@@ -444,13 +444,13 @@
   <details style="margin:0;padding:10px 16px;border-top:1px solid var(--border);font-size:0.74rem;line-height:1.65;color:var(--muted2)">
     <summary style="cursor:pointer;font-weight:700;color:var(--accent);letter-spacing:0.04em">ℹ️ How to read these signals</summary>
     <div style="margin-top:8px;display:grid;gap:8px">
-      <div><b style="color:var(--text)">When signals start</b> — nothing is issued before <b id="g-start">10:00</b> IST. The engine first needs at least <span id="g-candles">9</span> five-minute candles of today, previous-day levels, India VIX history, market breadth and fresh feeds (shown as the "Data readiness" checklist). Once ready, a direction must hold for <span id="g-confirm">5</span> minutes ("SETUP FORMING") before it becomes a signal. Between 10:00 and 10:15 the grade is also reduced slightly, so only stronger setups qualify.</div>
-      <div><b style="color:var(--text)">Score</b> — adds up six checks: Momentum (±2), Trend (±2), Gap (±1), Opening Range (±1), Breadth (±2) and SMR (±1), so the range is about −9 to +9. <b>Positive = bullish (CE), negative = bearish (PE).</b> A setup only appears when the score reaches <b id="g-minScore">±3</b> or more; anything weaker is "NO TRADE — sideways". 15-minute, hourly and daily disagreement can reduce the grade. Hover a coloured pill to see exactly how that factor scored.</div>
-      <div><b style="color:var(--text)">Grade (0–10)</b> — conviction in the setup. A ≥ 8.5 · B 7–8.4 · C 5.5–6.9 · D below 5.5. It starts from the score, then loses points for elevated volatility, the first hour of trading, or little room before the next key level, and gains for trend confirmation. <b>Only A and B setups are logged</b>; C/D show "wait / paper only".</div>
-      <div><b style="color:var(--text)">Confidence badge</b> — HIGH = A, MEDIUM = B, LOW = C or D.</div>
+      <div><b style="color:var(--text)">When signals start</b> — From <b id="g-start">10:00</b> IST, the engine requires fresh data, at least <span id="g-candles">9</span> five-minute candles and <span id="g-confirm">5</span> minutes of valid directional confirmation. A completed 5-minute candle must align with the session VWAP proxy or a fresh level break and show sufficient NIFTYBEES volume. Missing proxy data keeps the setup on watch.</div>
+      <div><b style="color:var(--text)">Directional score</b> — combines momentum, trend, gap, opening range, breadth and PCR-derived SMR. Positive favors CE and negative favors PE. The minimum absolute score is <span id="g-minScore">3</span>. This score is separate from setup quality.</div>
+      <div><b style="color:var(--text)">Setup quality (0–10)</b> — Trend alignment contributes up to 4 points, expiry up to 2, estimated T1 reward/risk up to 2, and the completed-candle trigger up to 2. A ≥ 8.5 · B ≥ 7 · C ≥ 5.5 · D below 5.5. New calls require quality ≥ 7 and estimated T1 reward/risk ≥ 1. Grades are heuristic, not win probabilities.</div>
+      <div><b style="color:var(--text)">Confidence badge</b> — HIGH = A, MEDIUM = B, LOW = C or D. Watch and provisional plans cannot be entered.</div>
       <div><b style="color:var(--text)">Market regime</b> — based on India VIX. Normal → full size; Elevated (VIX ≥ 16) → half size; High volatility (VIX ≥ <span id="g-vix">20</span> or its 1-year percentile is ≥ <span id="g-vixpct">92</span>) → <b>stand aside</b>.</div>
-      <div><b style="color:var(--text)">Key levels (R / S)</b> — nearest resistance and support from yesterday's high/low/close, the 5-day range and today's high/low. If price is within <span id="g-near">0.15%</span> of a level in your trade direction, the entry is blocked until it breaks or pulls back.</div>
-      <div><b style="color:var(--text)">Entry, SL, targets</b> — <b>estimates</b> from an options-pricing model using India VIX, not live option quotes. SL = <span id="g-sl">30%</span> of the premium. Targets are sized from the time left in the session (VIX-based expected move × √time left), capped just below the next key level, and priced after time decay. The % under each target is the approximate chance Nifty touches that level (random-walk estimate). Strike choice (ITM/ATM/OTM) depends on grade, days to expiry (DTE), volatility and room to the next level. Enter your real fill and the plan stays locked.</div>
+      <div><b style="color:var(--text)">Key levels (R / S)</b> — previous-day, five-day, opening-range and day levels. A new call is blocked within <span id="g-near">0.15%</span> of the next level in the trade direction. A completed 5-minute candle can confirm a fresh break with volume; the next obstacle still applies.</div>
+      <div><b style="color:var(--text)">Entry, SL, targets</b> — Entry requires a fresh matching option quote. Targets use nearby levels and expected movement, with estimated premiums based on VIX as an IV proxy. Further targets may require breaking earlier levels. The % under a target is a model estimate. SL is <span id="g-sl">30%</span> of premium.</div>
       <div><b style="color:var(--text)">Signal validity &amp; cooldown</b> — a call stays visible and remains the active setup until the underlying moves adversely by the configured invalidation threshold or a strong opposite setup is confirmed or the signal window ends. A weaker/neutral score does not erase it. The adverse threshold uses a completed 5-minute close. Entry is fresh for 90 seconds, requires confirmation until 5 minutes, then requires reassessment for a new 90-second window. After invalidation, a fresh setup must complete confirmation and respect the <span id="g-gap">45 min</span> re-entry cooldown.</div>
       <div><b style="color:var(--text)">Setup status</b> — HOLD: signal still agrees. CAUTION: conviction has dropped. INVALIDATED: the underlying crossed the configured adverse-move threshold or a strong opposite setup was confirmed. The original setup remains visible with a NO LONGER VALID warning; do not enter it. "T1 reached" means consider booking profit.</div>
       <div><b style="color:var(--text)">SMR / PCR</b> — put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1). New signals pause when PCR is unavailable or older than 30 minutes. Source timestamps are required for spot, VIX and PCR.</div>
@@ -462,6 +462,7 @@
     <div style="font-size:0.68rem;font-weight:700;color:var(--muted);letter-spacing:0.08em;text-transform:uppercase">Recorded Signal History · retained across days</div>
     <button type="button" class="entry-btn" onclick="exportSignalHistoryCSV()">↓ Export signal CSV</button>
   </div>
+  <div style="padding:0 16px 8px;font-size:0.7rem;color:var(--muted)">Generated calls are archived after midnight IST and remain available in CSV. Watch and provisional plans are excluded. Targets are estimated option premiums.</div>
   <details style="padding:12px 16px"><summary>Historical candle replay</summary><p>Upload local CSV timestamp,open,high,low,close with timezone-qualified ISO 5-minute candle starts. Evaluates recorded signals on underlying movement. Does not reconstruct signals or option returns.</p><input type="file" accept=".csv,text/csv" onchange="runSignalReplay(this)"><pre id="replayResult" aria-live="polite" style="white-space:pre-wrap"></pre></details>
 <div class="signal-log" id="sigLog" style="max-height:320px"><div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals recorded yet</div></div>
 </div>
@@ -498,6 +499,14 @@
     <div class="tlog-stat">Losses: <strong id="tlog-losses" style="color:#ef4444">0</strong></div>
     <div class="tlog-stat">Win Rate: <strong id="tlog-winrate">—</strong></div>
   </div>
+  <details style="padding:12px 16px;border-top:1px solid var(--border)">
+    <summary>Performance review · completed fills</summary>
+    <p style="font-size:0.75rem;color:var(--muted)">Uses manually recorded closed trades from the candle-quality strategy. Results assume one option unit per trade and cannot establish future profitability.</p>
+    <label style="font-size:0.75rem">Round-trip costs per option unit ₹ (optional)
+      <input id="reviewCost" type="number" min="0" step="0.01" placeholder="Enter costs" oninput="renderTradeReview()" style="width:110px">
+    </label>
+    <pre id="tradeReview" aria-live="polite" style="white-space:pre-wrap;font-size:0.75rem;color:var(--muted2)">No completed trades for this strategy yet.</pre>
+  </details>
 </div>
 
 <!-- ── NIFTY CHART ── -->

@@ -19,7 +19,8 @@ const ENTRY_RULES = {
   noProgressPnl: -10,
   invalidateMovePct: 0.25
 };
-const SETUP_COOLDOWN_KEY = "marketDashboard.setupCooldown.v1";
+const SIGNAL_TEST_MODE = /[?&]force=1(?:&|$)/.test(location.search);
+const SETUP_COOLDOWN_KEY = "marketDashboard.setupCooldown.v1" + (SIGNAL_TEST_MODE ? ".test" : "");
 function setupBlockFor(dir) {
   try {
     const store = JSON.parse(localStorage.getItem(SETUP_COOLDOWN_KEY) || "{}");
@@ -47,7 +48,7 @@ const CFG = Object.assign({
   vixAvoid: 20,               // stand aside when India VIX >= this
   vixPctAvoid: 92,            // ...or 1y percentile >= this
   eventDays: [],              // ["2026-12-19"] -> sit out these dates
-  forceSignals: /[?&]force=1/.test(location.search), // ?force=1 computes signals outside market hours (testing)
+  forceSignals: SIGNAL_TEST_MODE, // ?force=1 computes signals outside market hours (testing)
   nearLevelPct: 0.15, minScore: 3, setupGapMin: 45, entryValidMin: 15,
   slPct: 0.30, riskFree: 0.065, divYield: 0.012,
   lotSize: null,              // set to your current Nifty lot size to also show ₹ cost per lot in the strike table
@@ -81,7 +82,7 @@ function session() {
   const t = ist();
   let trading = !["Sat", "Sun"].includes(t.dow);
   try { if (typeof isTradingDayDate === "function") trading = !!isTradingDayDate(new Date(t.date + "T12:00:00")); } catch {}
-  return { t, trading, open: trading && t.mins >= 555 && t.mins <= 930, active: trading && t.mins >= CFG.signalStartMin && t.mins <= 900 };
+  return { t, trading, open: trading && t.mins >= 555 && t.mins < 930, active: trading && t.mins >= CFG.signalStartMin && t.mins <= 900 };
 }
 
 // ───────── Black-Scholes (premium ESTIMATE; VIX used as IV) ─────────
@@ -99,12 +100,12 @@ function expiryMs(apiDate) {
 }
 
 // ───────── Persistence ─────────
-const ST_KEY = "dash.engine.v2", LEGACY_KEY = "dash.engine.v1", PCR_KEY = "dash.pcrHist.v1";
+const ST_KEY = "dash.engine.v2" + (SIGNAL_TEST_MODE ? ".test" : ""), LEGACY_KEY = "dash.engine.v1", PCR_KEY = "dash.pcrHist.v2";
 function loadState() {
   try {
     const saved = JSON.parse(localStorage.getItem(ST_KEY) || "null");
     if (saved && saved.setups && Array.isArray(saved.log)) return saved;
-    const old = JSON.parse(localStorage.getItem(LEGACY_KEY) || "null");
+    const old = SIGNAL_TEST_MODE ? null : JSON.parse(localStorage.getItem(LEGACY_KEY) || "null");
     if (old && old.setups) {
       const setups = {}, log = [];
       for (const raw of Object.values(old.setups)) {
@@ -213,20 +214,28 @@ async function fetchPCR() {
 }
 const smrOf = pcr => pcr == null ? null : clamp((pcr - 0.5) / 1.0 * 100, 0, 100); // 0.5→0, 1.5→100 (assumed definition)
 
+function isSessionTimestamp(ms,date) {
+  if (!Number.isFinite(ms) || istDateOf(ms)!==date) return false;
+  const t=ist(new Date(ms));
+  return t.mins>=555 && t.mins<930 && !["Sat","Sun"].includes(t.dow);
+}
 async function refreshPCR() {
-  const r = await fetchPCR();
-  if (r.value) {
-    pcrState = { value: r.value, at: new Date(r.at), src: r.src, err: null };
-    window.DASH_PCR = r.value;
-    const t = ist();
-    const last = pcrHist.pts[pcrHist.pts.length - 1];
-    if (!last || last.t !== t.hm) { pcrHist.pts.push({ t: t.hm, v: +r.value.toFixed(3) }); savePcrHist(); }
-    setWorker(true, "Worker: PCR OK");
-  } else {
-    pcrState.err = `PCR unavailable or source timestamp stale/unknown (tried ${r.tried} endpoints)`;
-    setWorker(false, "Worker: PCR unavailable");
+  const before=session();
+  if (!before.open) { renderPcr(); return false; }
+  const r=await fetchPCR(), now=session();
+  if (!now.open || now.t.date!==before.t.date || !r.value || !isSessionTimestamp(r.at,now.t.date)) {
+    pcrState.err=now.open?"PCR unavailable or source outside this session.":"Market closed.";
+    renderPcr(); return false;
   }
-  renderPcr();
+  pcrState={value:r.value,at:new Date(r.at),src:r.src,err:null};
+  window.DASH_PCR=r.value;
+  if(pcrHist.date!==now.t.date) pcrHist={date:now.t.date,pts:[]};
+  const bucket=Math.floor((ist(new Date(r.at)).mins-555)/15), last=pcrHist.pts.at(-1);
+  if(!last || (r.at>last.at && bucket>last.bucket)) {
+    pcrHist.pts.push({t:ist(new Date(r.at)).hm,v:+r.value.toFixed(3),at:r.at,bucket});
+    savePcrHist();
+  }
+  setWorker(true,"Worker: PCR OK");renderPcr();return true;
 }
 let pcrChart = null;
 function drawPcrChart() {
@@ -241,13 +250,14 @@ function drawPcrChart() {
   });
 }
 function renderPcr() {
-  const v = pcrState.at && Date.now() - pcrState.at.getTime() <= 30 * 60000 ? pcrState.value : null;
+  const market=session();
+  const v = market.open && pcrState.at && isSessionTimestamp(pcrState.at.getTime(),market.t.date) && Date.now()-pcrState.at.getTime() <= CFG.maxPcrAgeMin*60000 ? pcrState.value : null;
   setText("pcrDataPoints", pcrHist.pts.length);
   if (v == null) {
-    setText("pcrValue", "—"); setText("pcrLabel", "PCR unavailable"); setText("si-pcr", "—");
+    setText("pcrValue", "—"); setText("pcrLabel", market.open?"PCR unavailable":"Market closed · no live PCR"); setText("si-pcr", "—");
     setText("pcrLastUpdated", "—");
     setHTML("pcrDetails", `<div style="font-size:0.72rem;color:var(--red);line-height:1.6">⚠ ${esc(pcrState.err || "Waiting for first PCR fetch…")}<br><span style="color:var(--muted)">Real PCR needs the Worker option-chain endpoint. Set <code>DASH_CFG.pcrEndpoint</code> (a URL returning <code>{pcr:n}</code> or the NSE option-chain JSON). New signals require fresh PCR.</span></div>`);
-    setText("pcrStorageStatus", "✗ " + (pcrState.err || "Waiting for PCR…"));
+    setText("pcrStorageStatus", market.open?(pcrState.err || "Waiting for PCR…"):"Market closed · capture paused");
   } else {
     const smr = smrOf(v);
     setText("pcrValue", v.toFixed(2));
@@ -615,6 +625,7 @@ window.useLiveSignalEntry = () => {
   const i = $("sigEntryInput"); if (i) i.value = round05(estPremium(s, current.spot)).toFixed(2);
 };
 window.confirmSignalEntry = () => {
+  if (SIGNAL_TEST_MODE || !session().active) { alert("Test mode or closed signal window. Entry disabled."); return; }
   const s = state.setups[current.setupKey]; if (!s) { alert("No active setup to confirm."); return; }
   if (s.lifecycle !== "ACTIVE" || state.activeId !== s.id || current.dataPaused) { alert("Setup is not available for a fresh entry."); return; }
   const px = parseFloat(($("sigEntryInput") || {}).value);
@@ -628,6 +639,7 @@ window.confirmSignalEntry = () => {
 // ───────── Alerts ─────────
 let notifyOn = false, soundOn = false, actx = null;
 function notify(title, body) {
+  if (SIGNAL_TEST_MODE) return;
   if (notifyOn && "Notification" in window && Notification.permission === "granted") { try { new Notification(title, { body }); } catch {} }
   if (soundOn) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); const o = actx.createOscillator(), g = actx.createGain(); o.connect(g); g.connect(actx.destination); o.frequency.value = 880; g.gain.value = 0.15; o.start(); o.stop(actx.currentTime + 0.25); } catch {} }
 }
@@ -754,7 +766,7 @@ async function tick() {
     const vixPct = vR.status === "fulfilled" ? vixPercentile(vix, vR.value) : null;
     const dataNote = [iR, dR, vR].some(r => r.status === "rejected") ? "Limited data: " + [["intraday", iR], ["daily levels", dR], ["VIX history", vR]].filter(x => x[1].status === "rejected").map(x => x[0]).join(", ") + " unavailable." : "";
 
-    const c = { spot, prev, vix, vixPct, pcr: pcrState.at && Date.now() - pcrState.at.getTime() <= 30 * 60000 ? pcrState.value : null, intra, adv: n100 ? parseInt(n100.advances) || 0 : null, dec: n100 ? parseInt(n100.declines) || 0 : null, unch: n100 ? parseInt(n100.unchanged) || 0 : null };
+    const c = { spot, prev, vix, vixPct, pcr: sess.open && pcrState.at && isSessionTimestamp(pcrState.at.getTime(),sess.t.date) && Date.now() - pcrState.at.getTime() <= 30 * 60000 ? pcrState.value : null, intra, adv: n100 ? parseInt(n100.advances) || 0 : null, dec: n100 ? parseInt(n100.declines) || 0 : null, unch: n100 ? parseInt(n100.unchanged) || 0 : null };
     current.spot = spot;
     const a = analyse(c); c.score = a.score; c.parts = a.parts; c.mtf = trendContext(intra, daily, sess.t.date);
     const regime = regimeOf(vix, vixPct, sess.t.date);
@@ -816,15 +828,15 @@ async function tick() {
       }
     }
     const shown = active || state.setups[state.lastShownId];
-    current.setupKey = shown ? shown.id : null; current.dataPaused = dataBad || !live;
+    current.setupKey = shown ? shown.id : null; current.dataPaused = dataBad || !live || regime.avoid || SIGNAL_TEST_MODE;
     if (shown) {
       const valid = shown.lifecycle === "ACTIVE", paused = valid && current.dataPaused;
       const invalid = !valid;
       view = { ...view, cls: invalid ? "danger" : paused ? "wait" : shown.dir === "CE" ? "bullish" : "bearish",
-        headline: invalid ? "INVALIDATED · NO LONGER VALID · DO NOT ENTER" : paused ? "DATA QUALITY WARNING · DO NOT ENTER" : `ACTIVE · BUY ${shown.dir}`,
+        headline: invalid ? "INVALIDATED · NO LONGER VALID · DO NOT ENTER" : paused && regime.avoid ? "REGIME PAUSED · DO NOT ENTER" : paused ? "PAUSED · DO NOT ENTER" : `ACTIVE · BUY ${shown.dir}`,
         subtitle: `${shown.date} ${shown.createdHM} IST · original score ${shown.score ?? "—"} · current score ${a.score}`,
         letter: shown.letter, grade: shown.grade, setup: shown, parts: shown.parts || [], reason: shown.reason,
-        banner: invalid ? `${shown.invalidReason || "Setup invalidated"} · ${shown.invalidMs ? ist(new Date(shown.invalidMs)).hms : "—"} IST · Spot ${num(shown.invalidSpot)}. Do not enter a fresh trade. If already in a position, follow your own exit rules.` : paused ? "Wait for fresh, complete data and the signal window before entering." : dir !== shown.dir ? "CAUTION · Current score has weakened or changed. Original setup remains visible." : "" };
+        banner: invalid ? `${shown.invalidReason || "Setup invalidated"} · ${shown.invalidMs ? ist(new Date(shown.invalidMs)).hms : "—"} IST · Spot ${num(shown.invalidSpot)}. Do not enter a fresh trade. If already in a position, follow your own exit rules.` : paused && regime.avoid ? regime.desc : paused ? "Wait for fresh, complete data and the signal window before entering." : dir !== shown.dir ? "CAUTION · Current score has weakened or changed. Original setup remains visible." : "" };
       if (gateView) view.monitor = gateView.monitor;
     }
     
@@ -834,7 +846,13 @@ async function tick() {
     autoManage(spot, sess); renderTlog(); renderOpenPos(spot);
     setText("lastUpdated", ist().hms);
     setText("trafficState", !sess.open ? "market closed" : lowData ? "low-data (60s)" : `live (${CFG.refreshSec}s)`);
-    if (Date.now() - lastNiftyChartAt > (lowData ? 300000 : 60000) && typeof loadNiftyChart === "function") { lastNiftyChartAt = Date.now(); const act = document.querySelector("#chartTabBar .tab-btn.active"); if (act && /Day/.test(act.textContent)) loadNiftyChart("1d"); }
+    const tab=document.querySelector("#chartTabBar .tab-btn.active");
+    const label=tab?.textContent || "";
+    const range=/Month/.test(label)?"1mo":/Year/.test(label)?"1y":"1d";
+    if (typeof loadNiftyChart==="function" && Date.now()-lastNiftyChartAt>(range==="1d"?60000:300000)) {
+      lastNiftyChartAt=Date.now();
+      loadNiftyChart(range);
+    }
   } catch (e) {
     current.dataPaused = true;
     console.error("[signal-engine] tick failed:", e);
@@ -850,26 +868,90 @@ function renderGuide() {
 }
 
 // ───────── Scheduler ─────────
-let nextIn = 0, lastPcrAt = 0, pcrBusy = false, loopBusy = false;
+let nextIn=0;
 function boot() {
-  renderTlog(); renderSigLog(); renderPcr(); renderGuide();
-  setWorker(false, "Worker: checking...");
-  const loop = async () => {
-    if (loopBusy) return;
-    if (nextIn <= 0) {
-      loopBusy = true;
-      try {
-      const sess = session();
-      await tick();
-      if (!pcrBusy && (Date.now() - lastPcrAt > (pcrState.err ? 60000 : sess.open ? CFG.pcrEverySec * 1000 : 3600 * 1000) || !lastPcrAt)) { lastPcrAt = Date.now(); pcrBusy = true; refreshPCR().catch(e => { pcrState.err = String(e); }).finally(() => { pcrBusy = false; }); }
-      nextIn = !sess.open ? 120 : lowData ? 60 : CFG.refreshSec;
-      } finally { loopBusy = false; }
+  renderTlog();renderSigLog();renderPcr();renderGuide();
+  let dataAt=0,pcrAt=0,chartAt=0,dataBusy=false,pcrBusy=false,chartBusy=false,rangeSeen="",wasOpen=false;
+  function pump() {
+    const now=Date.now(),sess=session();
+    if(sess.open!==wasOpen){dataAt=0;pcrAt=0;wasOpen=sess.open;}
+    if(!sess.open && pcrState.at){pcrState={value:null,at:null,src:null,err:null};window.DASH_PCR=null;renderPcr();}
+    if(sess.open && now>=pcrAt && !pcrBusy){
+      pcrBusy=true;pcrAt=now+CFG.pcrEverySec*1000;
+      refreshPCR().then(ok=>{if(ok)dataAt=0;else pcrAt=Date.now()+60000;})
+        .catch(e=>{pcrState.err=String(e);pcrAt=Date.now()+60000;renderPcr();})
+        .finally(()=>{pcrBusy=false;});
     }
-    setText("refreshCountdown", Math.max(0, nextIn) + "s");
-    nextIn--;
-  };
-  loop(); setInterval(loop, 1000);
-  setInterval(rollSignalDay, 15000);
+    if(now>=dataAt && !dataBusy){
+      dataBusy=true;dataAt=now+(!sess.open?120000:lowData?60000:CFG.refreshSec*1000);
+      tick().catch(e=>{current.dataPaused=true;console.warn("Refresh failed",e);}).finally(()=>{dataBusy=false;});
+    }
+    const label=document.querySelector("#chartTabBar .tab-btn.active")?.textContent || "";
+    const range=/Month/.test(label)?"1mo":/Year/.test(label)?"1y":"1d";
+    if(typeof loadNiftyChart==="function" && !chartBusy && (now>=chartAt || range!==rangeSeen)){
+      chartBusy=true;rangeSeen=range;chartAt=now+(range==="1d"?60000:300000);
+      Promise.resolve(loadNiftyChart(range)).catch(e=>console.warn("Chart refresh failed",e)).finally(()=>{chartBusy=false;});
+    }
+    nextIn=Math.max(0,Math.ceil((dataAt-now)/1000));
+    setText("refreshCountdown",dataBusy?"Updating":nextIn+"s");
+  }
+  function wake(){if(document.hidden)return;current.dataPaused=true;current.validUntil=0;dataAt=0;pcrAt=0;chartAt=0;pump();}
+  document.addEventListener("visibilitychange",wake);
+  window.addEventListener("online",wake);
+  pump();setInterval(pump,1000);setInterval(rollSignalDay,15000);
 }
+function replayCandles(text) {
+  const lines=text.replace(/^\uFEFF/,"").trim().split(/\r?\n/);
+  const header=lines.shift().toLowerCase().split(",").map(x=>x.trim());
+  const ix=["timestamp","open","high","low","close"].map(x=>header.indexOf(x));
+  if(ix.some(x=>x<0)||lines.length>100000) throw Error("Expected timestamp,open,high,low,close.");
+  const seen=new Set();
+  return lines.filter(x=>x.trim()).map(line=>{
+    const row=line.split(",").map(x=>x.trim()), stamp=row[ix[0]];
+    const t=/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(stamp)?Date.parse(stamp):NaN;
+    const [o,h,l,c]=ix.slice(1).map(i=>Number(row[i]));
+    if(!Number.isFinite(t)||t%300000||seen.has(t)||![o,h,l,c].every(positive)||h<Math.max(o,c)||l>Math.min(o,c)) throw Error("Invalid candle.");
+    const m=ist(new Date(t)).mins;
+    if(m<555||m>=930) throw Error("Candle outside NSE session.");
+    seen.add(t);return {t,o,h,l,c};
+  }).sort((a,b)=>a.t-b.t);
+}
+function replayOne(s,bars) {
+  if(!positive(s.spotAtPlan)||!Number.isFinite(s.createdMs)||!["CE","PE"].includes(s.dir)||!positive(s.tpts?.[0])) return null;
+  const sign=s.dir==="CE"?1:-1,start=Math.ceil(s.createdMs/300000)*300000;
+  const path=bars.filter(b=>b.t>=start && istDateOf(b.t)===s.date);
+  let next=start,mfe=0,mae=0;
+  for(const b of path) {
+    if(b.t!==next) return {outcome:"INCOMPLETE",mfe,mae};
+    next+=300000;
+    mfe=Math.max(mfe,((sign>0?b.h:b.l)/s.spotAtPlan-1)*100*sign);
+    mae=Math.max(mae,-((sign>0?b.l:b.h)/s.spotAtPlan-1)*100*sign);
+    const hit=sign>0?b.h>=s.tpts[0]:b.l<=s.tpts[0];
+    const adverse=-(b.c/s.spotAtPlan-1)*100*sign>=ENTRY_RULES.invalidateMovePct;
+    if(hit&&adverse) return {outcome:"ORDER UNKNOWN",mfe,mae};
+    if(hit) return {outcome:"T1",mfe,mae};
+    if(adverse) return {outcome:"ADVERSE CLOSE",mfe,mae};
+    if(ist(new Date(b.t)).mins===925) return {outcome:"SESSION END",mfe,mae};
+  }
+  return {outcome:path.length?"INCOMPLETE":"INSUFFICIENT",mfe,mae};
+}
+window.runSignalReplay=async input=>{
+  const out=document.getElementById("replayResult"),file=input.files?.[0];
+  if(!out||!file)return;
+  try {
+    if(SIGNAL_TEST_MODE) throw Error("Open production mode to replay production history.");
+    if(file.size>5000000) throw Error("CSV must be under 5 MB.");
+    const bars=replayCandles(await file.text()),counts={};
+    const results=state.log.map(s=>({s,r:replayOne(s,bars)})).filter(x=>x.r);
+    results.forEach(({r})=>{counts[r.outcome]=(counts[r.outcome]||0)+1});
+    out.textContent=results.length?Object.entries(counts).map(([k,v])=>k+": "+v).join(" · ")+"\n"+results.map(({s,r})=>s.date+" "+s.createdHM+" "+s.dir+" · "+r.outcome+" · MFE "+num(r.mfe)+"% / MAE "+num(r.mae)+"%").join("\n"):"No complete signal records.";
+  } catch(e){out.textContent="Replay failed: "+e.message}
+  finally {input.value=""}
+};
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
+
+
+
+
+

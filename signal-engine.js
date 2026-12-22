@@ -98,25 +98,45 @@ function expiryMs(apiDate) {
 }
 
 // ───────── Persistence ─────────
-const ST_KEY = "dash.engine.v1", PCR_KEY = "dash.pcrHist.v1";
+const ST_KEY = "dash.engine.v2", LEGACY_KEY = "dash.engine.v1", PCR_KEY = "dash.pcrHist.v1";
 function loadState() {
-  const today = ist().date;
-  try { const s = JSON.parse(localStorage.getItem(ST_KEY) || "null"); if (s && s.date === today) return s; } catch {}
-  return { date: today, setups: {}, log: [] };
+  try {
+    const saved = JSON.parse(localStorage.getItem(ST_KEY) || "null");
+    if (saved && saved.setups && Array.isArray(saved.log)) return saved;
+    const old = JSON.parse(localStorage.getItem(LEGACY_KEY) || "null");
+    if (old && old.setups) {
+      const setups = {}, log = [];
+      for (const raw of Object.values(old.setups)) {
+        if (!raw || !raw.id) continue;
+        const setup = { ...raw, lifecycle: "INVALIDATED", invalidReason: "Legacy setup archived during migration", invalidMs: Date.now(), date: raw.date || old.date };
+        setups[setup.id] = setup; log.push(setup);
+      }
+      for (const raw of old.log || []) if (!log.some(x => x.type === raw.type && x.strike === raw.strike && x.createdHM === raw.t)) log.push({ ...raw, createdHM: raw.t, date: old.date, lifecycle: "ARCHIVED" });
+      return { date: ist().date, setups, log, activeId: null };
+    }
+  } catch (e) { console.warn("Signal history could not be loaded", e); }
+  return { date: ist().date, setups: {}, log: [], activeId: null };
 }
 let state = loadState();
-const saveState = () => { try { localStorage.setItem(ST_KEY, JSON.stringify(state)); } catch {} };
+const saveState = () => { try { localStorage.setItem(ST_KEY, JSON.stringify(state)); } catch (e) { console.warn("Signal history could not be saved", e); } };
 const saveTlog = () => { try { localStorage.setItem(TLOG_LS_KEY, JSON.stringify({ entries: tlogEntries })); } catch {} };
 function loadPcrHist() { const today = ist().date; try { const s = JSON.parse(localStorage.getItem(PCR_KEY) || "null"); if (s && s.date === today) return s; } catch {} return { date: today, pts: [] }; }
 let pcrHist = loadPcrHist();
 const savePcrHist = () => { try { localStorage.setItem(PCR_KEY, JSON.stringify(pcrHist)); } catch {} };
-
-window.flushStaleIntradaySignals = window.flushStaleIntradaySignals || function (resetFn) {
+function invalidateSetup(s, why, spot) {
+  s.lifecycle = "INVALIDATED"; s.invalidReason = why; s.invalidMs = Date.now(); s.invalidSpot = Number.isFinite(spot) ? spot : null;
+  state.log = state.log.map(r => r.id === s.id ? { ...s } : r);
+  markSetupCooldown(s.dir); state.activeId = null; state.lastShownId = s.id; saveState();
+}
+function rollSignalDay() {
   const today = ist().date;
-  if (state.date !== today) { state = { date: today, setups: {}, log: [] }; saveState(); if (typeof resetFn === "function") resetFn(); }
+  if (state.date !== today) {
+    const s = state.setups[state.activeId];
+    if (s && s.lifecycle === "ACTIVE") invalidateSetup(s, "Trading day ended", null);
+    state.date = today; state.activeId = null; state.lastShownId = null; state.dirTrack = null; saveState(); renderSigLog();
+  }
   if (pcrHist.date !== today) { pcrHist = { date: today, pts: [] }; savePcrHist(); drawPcrChart(); }
-};
-
+}
 // ───────── Data helpers ─────────
 async function series(sym, range, interval, ttl) {
   const j = await yahooChart(sym, range, interval, ttl);
@@ -204,12 +224,12 @@ function drawPcrChart() {
   });
 }
 function renderPcr() {
-  const v = pcrState.value;
+  const v = pcrState.at && Date.now() - pcrState.at.getTime() <= 30 * 60000 ? pcrState.value : null;
   setText("pcrDataPoints", pcrHist.pts.length);
   if (v == null) {
     setText("pcrValue", "—"); setText("pcrLabel", "PCR unavailable"); setText("si-pcr", "—");
     setText("pcrLastUpdated", "—");
-    setHTML("pcrDetails", `<div style="font-size:0.72rem;color:var(--red);line-height:1.6">⚠ ${esc(pcrState.err || "Waiting for first PCR fetch…")}<br><span style="color:var(--muted)">Real PCR needs the Worker option-chain endpoint. Set <code>DASH_CFG.pcrEndpoint</code> (a URL returning <code>{pcr:n}</code> or the NSE option-chain JSON). Signals still run without PCR.</span></div>`);
+    setHTML("pcrDetails", `<div style="font-size:0.72rem;color:var(--red);line-height:1.6">⚠ ${esc(pcrState.err || "Waiting for first PCR fetch…")}<br><span style="color:var(--muted)">Real PCR needs the Worker option-chain endpoint. Set <code>DASH_CFG.pcrEndpoint</code> (a URL returning <code>{pcr:n}</code> or the NSE option-chain JSON). New signals require fresh PCR.</span></div>`);
     setText("pcrStorageStatus", "✗ " + (pcrState.err || "Waiting for PCR…"));
   } else {
     const smr = smrOf(v);
@@ -404,6 +424,7 @@ function makeSetup(dir, c, grade, reason, exp, levels, pick) {
     strikeTag: pick.rec.tag, strikeWhy: pick.reasons, alts: pick.cands.map(a => ({ K: a.K, tag: a.tag, prem: +a.prem.toFixed(2), delta: +a.delta.toFixed(2), decay: +a.decay.toFixed(3), g1: a.g1 == null ? null : +a.g1.toFixed(3), cushion: a.cushion == null ? null : Math.round(a.cushion) })),
     dte: +(T * 365).toFixed(1), dteTrading: exp.daysToExpiry,
     spotAtPlan: S, iv: c.vix, entry, sl, t: tg, tpts: plan.d.map(d => Math.round(S + sgn * d)), tprob: plan.probs.map(p => +p.toFixed(2)),
+    date: ist().date, lifecycle: "ACTIVE", score: c.score, vix: c.vix, pcr: c.pcr, parts: c.parts || [],
     grade: grade.g, letter: grade.letter, EM: Math.round(EM), basis, reason, status: "NEW" };
 }
 function estPremium(setup, spot) {
@@ -412,7 +433,7 @@ function estPremium(setup, spot) {
 }
 
 // ───────── Rendering ─────────
-let current = { setupKey: null, spot: null, est: null };
+let current = { setupKey: null, spot: null, est: null, dataPaused: true };
 function renderStrike(v) {
   const s = v.setup, pk = v.pick;
   const box = document.querySelector(".sig-strike-box"); if (!box) return;
@@ -479,8 +500,9 @@ function renderSignal(v) {
   }
   if (s) {
     const age = ageMin(s.createdMs), left = CFG.entryValidMin - age;
-    const ev = $("sigEntryValidity"); if (ev) { ev.textContent = left > 0 ? `✓ valid ${Math.ceil(left)}m` : "⚠ expired — re-check live"; ev.style.color = left > 0 ? "#22c55e" : "#f59e0b"; }
+    const ev = $("sigEntryValidity"); if (ev) { ev.textContent = s.lifecycle === "ACTIVE" && !current.dataPaused ? "Active until invalidation" : "Do not enter"; ev.style.color = s.lifecycle === "ACTIVE" && !current.dataPaused ? "#22c55e" : "#ef4444"; }
   } else setText("sigEntryValidity", "—");
+  for (const id of ["sigUseLiveBtn", "sigConfirmBtn"]) { const b = $(id); if (b) b.disabled = !s || s.lifecycle !== "ACTIVE" || current.dataPaused; }
 }
 function renderInputs(c, a, sess) {
   setText("si-spot", "₹" + num(c.spot)); setText("si-prev", "₹" + num(c.prev));
@@ -511,9 +533,15 @@ function renderRegime(r) {
 }
 function renderSigLog() {
   const el = $("sigLog"); if (!el) return;
-  el.innerHTML = state.log.length ? state.log.slice().reverse().map(r => `<div class="sig-log-row"><span>${esc(r.t)} · <b>BUY ${esc(r.type)} ${esc(r.strike)}</b></span><span>${esc(r.letter)} ${r.grade.toFixed(1)} · ₹${r.entry.toFixed(2)}</span></div>`).join("")
-    : `<div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals yet today</div>`;
+  el.innerHTML = state.log.length ? state.log.slice().reverse().map(r => `<div class="sig-log-row"><span>${esc(r.date || "—")} ${esc(r.createdHM || r.t || "")} · <b>BUY ${esc(r.type)} ${esc(r.strike)}</b> · ${esc(r.lifecycle || "ARCHIVED")}</span><span>${esc(r.letter)} ${num(r.grade, 1)} · ₹${num(r.entry)}${r.invalidReason ? " · " + esc(r.invalidReason) : ""}</span></div>`).join("") : `<div style="padding:8px;color:var(--muted)">No signals recorded yet</div>`;
 }
+window.exportSignalHistoryCSV = () => {
+  const fields = ["date","createdHM","id","dir","strike","expiry","lifecycle","letter","grade","spotAtPlan","score","vix","pcr","entry","sl","targets","reason","invalidReason","invalidMs","invalidSpot"];
+  const cell = v => { let t = String(v ?? ""); if (/^[=+@\-\t\r]/.test(t) && typeof v !== "number") t = "'" + t; return '"' + t.replace(/"/g, '""') + '"'; };
+  const rows = state.log.map(r => fields.map(k => cell(k === "targets" ? (r.t || []).join(" / ") : k === "invalidMs" && r[k] ? new Date(r[k]).toISOString() : r[k])).join(","));
+  const url = URL.createObjectURL(new Blob([fields.join(",") + "\n" + rows.join("\n")], { type: "text/csv;charset=utf-8" }));
+  const a = document.createElement("a"); a.href = url; a.download = "nifty-signals-" + ist().date + ".csv"; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
 
 // ───────── Trading log ─────────
 function renderTlog() {
@@ -551,7 +579,7 @@ function renderOpenPos(spot) {
   el.className = "open-pos" + (pnl < 0 ? " loss" : "");
   el.innerHTML = `<div class="open-pos-head"><b>📌 Open: ${esc(e.direction)} ${esc(e.strike)}</b><b style="color:${pnl >= 0 ? "#22c55e" : "#ef4444"}">${pnl >= 0 ? "+" : ""}${pnl.toFixed(1)}% (est.)</b></div>
   <div class="open-pos-grid"><div class="open-pos-cell"><div class="k">Your fill</div><div class="v">₹${num(e.entryPrice)}</div></div><div class="open-pos-cell"><div class="k">Live est.</div><div class="v">₹${num(L.live)}</div></div><div class="open-pos-cell"><div class="k">SL (planned)</div><div class="v">₹${num(L.s.sl)}</div></div><div class="open-pos-cell"><div class="k">T1 / T2 / T3</div><div class="v">${L.s.t.map(x => x.toFixed(0)).join(" / ")}</div></div></div>
-  <div class="open-pos-actions" style="margin-top:8px"><input id="exitPx" type="number" step="0.05" placeholder="Exit ₹"><button class="entry-btn entry-btn-primary" onclick="exitOpenPosition('${esc(e.id)}')">Exit</button><span style="font-size:0.64rem;color:var(--muted)">Auto-exits at planned SL / T3 / 15:15</span></div>`;
+  <div class="open-pos-actions" style="margin-top:8px"><input id="exitPx" type="number" step="0.05" placeholder="Exit ₹"><button class="entry-btn entry-btn-primary" onclick="exitOpenPosition('${esc(e.id)}')">Exit</button><span style="font-size:0.64rem;color:var(--muted)">Record your actual exit manually.</span></div>`;
 }
 window.exitOpenPosition = id => {
   const e = tlogEntries.find(x => x.id === id); if (!e) return;
@@ -560,20 +588,16 @@ window.exitOpenPosition = id => {
   closeEntry(e, v, "Manual exit"); renderOpenPos(current.spot);
 };
 function autoManage(spot, sess) {
-  tlogEntries.filter(e => e.status === "OPEN").forEach(e => {
-    const L = liveOf(e, spot); if (!L) return;
-    if (L.est <= L.s.sl) closeEntry(e, L.live, "Auto: planned SL zone hit (est.)");
-    else if (L.est >= L.s.t[2]) closeEntry(e, L.live, "Auto: T3 reached (est.)");
-    else if (sess.t.mins >= 915) closeEntry(e, L.live, "Auto: end-of-day exit (est.)");
-  });
+  // Model estimates never close a recorded position. Actual exits are manual.
 }
+
 window.useLiveSignalEntry = () => {
   const s = state.setups[current.setupKey]; if (!s || current.spot == null) return;
   const i = $("sigEntryInput"); if (i) i.value = round05(estPremium(s, current.spot)).toFixed(2);
 };
 window.confirmSignalEntry = () => {
   const s = state.setups[current.setupKey]; if (!s) { alert("No active setup to confirm."); return; }
-  if (ageMin(s.createdMs) > CFG.entryValidMin) { alert("Entry window (15 min) expired — wait for a fresh setup."); return; }
+  if (s.lifecycle !== "ACTIVE" || state.activeId !== s.id || current.dataPaused) { alert("Setup is not available for a fresh entry."); return; }
   const px = parseFloat(($("sigEntryInput") || {}).value);
   if (!(px > 0)) { alert("Enter the price you actually paid."); return; }
   if (tlogEntries.some(e => e.setupId === s.id)) { alert("This setup is already logged."); return; }
@@ -632,7 +656,7 @@ function readiness(x) { // x: { sess, intra, daily, vixPct, n100ok, rowsAt, pcr 
   items.push({ label: "India VIX + 1-year history", ok: x.vixPct != null });
   items.push({ label: "Nifty 100 breadth", ok: !!x.n100ok });
   if (x.sess.open) items.push({ label: "NSE index feed is fresh", ok: !!x.rowsAt && now - x.rowsAt <= CFG.maxFeedAgeSec * 1000 });
-  items.push({ label: "PCR / SMR (optional)", ok: x.pcr != null, optional: true });
+  items.push({ label: "PCR fresh (≤30 min)", ok: x.pcr != null });
   return { items, dataOk: items.filter(i => !i.optional).every(i => i.ok) };
 }
 function readinessHtml(rd, tooEarly, mins) {
@@ -645,22 +669,24 @@ function readinessHtml(rd, tooEarly, mins) {
 let busy = false, lastNiftyChartAt = 0;
 async function tick() {
   if (busy) return; busy = true;
+  rollSignalDay();
   const sess = session();
   try {
     const ok = await loadBaseDashboard();
     const rows = window.DASH_ROWS;
-    if (!rows) { renderSignal({ cls: "sideways", headline: "⚠ No market data", subtitle: "NSE index feed unreachable — retrying", reason: "Cannot compute signals without index data. Check network / proxy." }); return; }
+    if (!rows) { current.dataPaused = true; renderSignal({ cls: "sideways", headline: "⚠ No market data", subtitle: "NSE index feed unreachable — retrying", reason: "Cannot compute signals without index data. Check network / proxy." }); return; }
     const nifty = findIndex(rows, "NIFTY 50"), vixRow = findIndex(rows, "INDIA VIX"), n100 = findIndex(rows, "NIFTY 100");
-    if (!nifty || !vixRow) { renderSignal({ cls: "sideways", headline: "⚠ Index rows missing", subtitle: "NIFTY 50 / INDIA VIX not in feed", reason: "" }); return; }
+    if (!nifty || !vixRow) { current.dataPaused = true; renderSignal({ cls: "sideways", headline: "⚠ Index rows missing", subtitle: "NIFTY 50 / INDIA VIX not in feed", reason: "" }); return; }
     const spot = parseFloat(nifty.last), prev = parseFloat(nifty.previousClose), vix = parseFloat(vixRow.last);
     const [iR, dR, vR] = await Promise.allSettled([series("^NSEI", "1d", "5m", 20000), cachedDaily("^NSEI", "1mo"), cachedDaily("^INDIAVIX", "1y")]);
     const intra = iR.status === "fulfilled" ? iR.value : null, daily = dR.status === "fulfilled" ? dR.value : null;
     const vixPct = vR.status === "fulfilled" ? vixPercentile(vix, vR.value) : null;
     const dataNote = [iR, dR, vR].some(r => r.status === "rejected") ? "Limited data: " + [["intraday", iR], ["daily levels", dR], ["VIX history", vR]].filter(x => x[1].status === "rejected").map(x => x[0]).join(", ") + " unavailable." : "";
 
-    const c = { spot, prev, vix, vixPct, pcr: pcrState.value, intra, adv: n100 ? parseInt(n100.advances) || 0 : null, dec: n100 ? parseInt(n100.declines) || 0 : null, unch: n100 ? parseInt(n100.unchanged) || 0 : null };
+    const c = { spot, prev, vix, vixPct, pcr: pcrState.at && Date.now() - pcrState.at.getTime() <= 30 * 60000 ? pcrState.value : null, intra, adv: n100 ? parseInt(n100.advances) || 0 : null, dec: n100 ? parseInt(n100.declines) || 0 : null, unch: n100 ? parseInt(n100.unchanged) || 0 : null };
     current.spot = spot;
-    const a = analyse(c), regime = regimeOf(vix, vixPct, sess.t.date);
+    const a = analyse(c); c.score = a.score; c.parts = a.parts;
+    const regime = regimeOf(vix, vixPct, sess.t.date);
     const lv = buildLevels(spot, intra, daily, sess.t.date), eps = spot * 0.0002;
     const levels = { res: lv.find(l => l.p >= spot - eps), sup: lv.slice().reverse().find(l => l.p <= spot + eps) };
     // next level strictly beyond spot, for target room
@@ -680,57 +706,48 @@ async function tick() {
     } : null;
     const dir = a.score >= CFG.minScore ? "CE" : a.score <= -CFG.minScore ? "PE" : null;
     const live = sess.active || CFG.forceSignals;
-    const held = trackDir(dir);
-    let view;
-    if (gateView) { view = gateView; }
-    else if (!dir) {
-      view = { cls: "sideways", headline: "⚖️ NO TRADE — sideways", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} — too weak, a setup needs ±${CFG.minScore} or more (+ = bullish, − = bearish)`, letter: "D", grade: null, parts: a.parts, reason: "Signals disagree or are too weak. " + dataNote };
-    } else {
-      const sgn = dir === "CE" ? 1 : -1;
-      const blockLv = dir === "CE" ? levels.res : levels.sup;
-      const blockedDist = blockLv ? Math.abs(blockLv.p - spot) / spot * 100 : null;
-      const blocked = blockedDist != null && blockedDist <= CFG.nearLevelPct;
-      const nxt = dir === "CE" ? above : below;
+    const held = trackDir(dataBad ? null : dir);
+    let view = gateView || { cls: "sideways", headline: "NO TRADE", subtitle: `Score ${a.score}`, parts: a.parts, reason: "Waiting for a qualified setup." };
+    let active = state.setups[state.activeId];
+    if (active && active.lifecycle === "ACTIVE" && !dataBad && Number.isFinite(spot) && spot > 0) {
+      const adverse = (spot / active.spotAtPlan - 1) * 100 * (active.dir === "CE" ? -1 : 1);
+      if (adverse >= ENTRY_RULES.invalidateMovePct) invalidateSetup(active, `Underlying adverse move ${adverse.toFixed(2)}%`, spot);
+      else if (dir && dir !== active.dir && held >= CFG.confirmMin && gradeOf(a.score, dir, { regime, vixPct, sess, targetRoom: null, confirm: false }).g >= 7)
+        invalidateSetup(active, "Strong opposite direction confirmed", spot);
+      active = state.setups[state.activeId];
+    }
+    if (!active && !dataBad && !gateView && live && dir && !regime.avoid) {
+      const sgn = dir === "CE" ? 1 : -1, nxt = dir === "CE" ? above : below;
       const room = nxt ? Math.abs(nxt.p - spot) / spot * 100 : null;
-      const confirm = (a.chg * sgn > 0.25) && (a.vwap != null && (spot - a.vwap) * sgn > 0);
+      const blocked = room != null && room <= CFG.nearLevelPct;
+      const confirm = a.chg * sgn > 0.25 && a.vwap != null && (spot - a.vwap) * sgn > 0;
       const gr = gradeOf(a.score, dir, { regime, vixPct, sess, targetRoom: room, confirm });
-      const pick = chooseStrike(dir, { S: spot, vix, exp: getTargetExpiry(), grade: gr, room, regime, levelPts: nxt ? Math.abs(nxt.p - spot) : null });
-      const reason = `${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc} ${dataNote}`.trim();
-      view = { cls: dir === "CE" ? "bullish" : "bearish", headline: dir === "CE" ? "🟢 BUY CE (CALL)" : "🔴 BUY PE (PUT)", subtitle: `Score ${a.score >= 0 ? "+" : ""}${a.score} (trigger at ±${CFG.minScore}) · Volatility: ${regime.label}`, letter: gr.letter, grade: gr.g, parts: a.parts, reason, pick };
-      if (regime.avoid) { view.cls = "danger"; view.headline = "⛔ STAND ASIDE"; view.banner = regime.desc; }
-      else if (blocked) { view.cls = "wait"; view.banner = `Near ${dir === "CE" ? "resistance" : "support"} ${blockLv.label} ${Math.round(blockLv.p)} (${blockedDist.toFixed(2)}% away) — entry blocked, wait for a break or pullback.`; }
-      else if (!live) { view.cls = "wait"; view.banner = sess.trading ? `Outside signal window (${hhmm(CFG.signalStartMin)}–15:00 IST) — analysis only.` : "Market closed — analysis from last session. Add ?force=1 to the URL to test live signal generation."; }
+      const cooldown = setupBlockFor(dir);
+      if (cooldown.block) view.banner = cooldown.why;
+      else if (blocked) view.banner = "Entry blocked near a key level.";
+      else if (gr.g < 7) view.banner = `Grade ${gr.letter} · waiting for A/B setup.`;
+      else if (!CFG.forceSignals && held < CFG.confirmMin) view.banner = `Setup forming · ${Math.floor(held)}/${CFG.confirmMin} min`;
       else {
-        const key = dir, ex = state.setups[key];
-        const needNew = !ex || ageMin(ex.createdMs) >= CFG.setupGapMin;
-        if (gr.letter === "C" || gr.letter === "D") view.banner = `Grade ${gr.letter}: low conviction — wait / paper only (not logged).`;
-        else if (needNew && !CFG.forceSignals && held < CFG.confirmMin) {
-          view.cls = "wait"; view.headline = `⏳ ${dir} SETUP FORMING`;
-          view.banner = `${dir === "CE" ? "Bullish" : "Bearish"} direction has held ${Math.floor(held)} of ${CFG.confirmMin} min — waiting for confirmation before issuing a signal.`;
-        }
-        else if (needNew) {
-          const s = makeSetup(dir, c, gr, reason, getTargetExpiry(), { res: above, sup: below }, pick);
-          state.setups[key] = s; state.log.push({ t: s.createdHM, type: s.type, strike: s.strike, letter: s.letter, grade: s.grade, entry: s.entry }); saveState(); renderSigLog();
-          notify(`${view.headline} ${s.strike}`, `Grade ${s.letter} ${s.grade.toFixed(1)} · est ₹${s.entry.toFixed(2)}`);
-        }
-        view.setup = state.setups[key]; current.setupKey = key;
+        const exp = getTargetExpiry(), pick = chooseStrike(dir, { S: spot, vix, exp, grade: gr, room, regime, levelPts: nxt ? Math.abs(nxt.p - spot) : null });
+        const reason = `${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc}`;
+        active = makeSetup(dir, c, gr, reason, exp, { res: above, sup: below }, pick);
+        state.setups[active.id] = active; state.activeId = active.id; state.lastShownId = active.id; state.log.push(active); saveState(); renderSigLog();
+        notify(`BUY ${dir} ${active.strike}`, `Grade ${gr.letter} · estimated ₹${active.entry.toFixed(2)}`);
       }
     }
-    // existing setup monitor (HOLD / CAUTION / EXIT) — shown even if headline flipped
-    const shownKey = view.setup ? view.setup.dir : Object.keys(state.setups).sort((x, y) => state.setups[y].createdMs - state.setups[x].createdMs)[0];
-    const s = view.setup || (shownKey && ageMin(state.setups[shownKey].createdMs) < CFG.setupGapMin ? state.setups[shownKey] : null);
-    if (s) {
-      const est = estPremium(s, spot), same = dir === s.dir && (view.letter === "A" || view.letter === "B");
-      const opposite = dir && dir !== s.dir && (view.letter === "A" || view.letter === "B");
-      let st = same ? "HOLD" : "CAUTION", col = same ? "#22c55e" : "#f59e0b";
-      if (est <= s.sl || opposite) { st = "EXIT"; col = "#ef4444"; }
-      else if (est >= s.t[0]) st += " · T1 reached, consider booking";
-      s.status = st;
-      view.monitor = `<div style="font-size:0.72rem;padding:7px 10px;border-radius:7px;border:1px solid ${col};color:${col};font-weight:700">Setup ${esc(s.createdHM)} ${esc(s.type)} ${s.strike}: ${esc(st)} <span style="font-weight:500;color:var(--muted2)">· est ₹${est.toFixed(2)} vs plan ₹${s.entry.toFixed(2)} · ${Math.round(ageMin(s.createdMs))}m old</span></div>`;
-      if (gateView) view.monitor += gateView.monitor;
-      if (!view.setup) { view.setup = s; current.setupKey = s.dir; if (!view.parts) view.parts = a.parts; }
-      saveState();
+    const shown = active || state.setups[state.lastShownId];
+    current.setupKey = shown ? shown.id : null; current.dataPaused = dataBad || !live;
+    if (shown) {
+      const valid = shown.lifecycle === "ACTIVE", paused = valid && current.dataPaused;
+      const invalid = !valid;
+      view = { ...view, cls: invalid ? "danger" : paused ? "wait" : shown.dir === "CE" ? "bullish" : "bearish",
+        headline: invalid ? "INVALIDATED · NO LONGER VALID · DO NOT ENTER" : paused ? "DATA QUALITY WARNING · DO NOT ENTER" : `ACTIVE · BUY ${shown.dir}`,
+        subtitle: `${shown.date} ${shown.createdHM} IST · original score ${shown.score ?? "—"} · current score ${a.score}`,
+        letter: shown.letter, grade: shown.grade, setup: shown, parts: shown.parts || [], reason: shown.reason,
+        banner: invalid ? `${shown.invalidReason || "Setup invalidated"} · ${shown.invalidMs ? ist(new Date(shown.invalidMs)).hms : "—"} IST · Spot ${num(shown.invalidSpot)}. Do not enter a fresh trade. If already in a position, follow your own exit rules.` : paused ? "Wait for fresh, complete data and the signal window before entering." : dir !== shown.dir ? "CAUTION · Current score has weakened or changed. Original setup remains visible." : "" };
+      if (gateView) view.monitor = gateView.monitor;
     }
+    
     view.ctx = { vix, pcr: c.pcr };
     renderSignal(view);
     autoManage(spot, sess); renderTlog(); renderOpenPos(spot);
@@ -766,7 +783,7 @@ function boot() {
     nextIn--;
   };
   loop(); setInterval(loop, 1000);
-  setInterval(() => window.flushStaleIntradaySignals(() => { renderSigLog(); renderTlog(); }), 15000);
+  setInterval(rollSignalDay, 15000);
 }
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();

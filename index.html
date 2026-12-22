@@ -404,9 +404,10 @@
         </div>
         <div class="entry-exec-row">
           <input id="sigEntryInput" type="number" step="0.05" min="0.05" inputmode="decimal" placeholder="Your fill ₹">
-          <button type="button" id="sigUseLiveBtn" class="entry-btn" onclick="useLiveSignalEntry()">Use model estimate</button>
+          <button type="button" id="sigUseLiveBtn" class="entry-btn" onclick="useLiveSignalEntry()">Use current ask</button>
           <button type="button" id="sigConfirmBtn" class="entry-btn entry-btn-primary" onclick="confirmSignalEntry()">✓ Confirm entry</button>
         </div>
+        <button type="button" id="sigReassessBtn" onclick="reassessSignalEntry()" hidden>Reassess entry</button><div id="sigWindowNote"></div>
         <div id="sigActualNote" class="entry-actual-note">Enter the price you actually paid. SL and targets stay at the planned levels.</div>
       </div>
 
@@ -449,7 +450,7 @@
       <div><b style="color:var(--text)">Market regime</b> — based on India VIX. Normal → full size; Elevated (VIX ≥ 16) → half size; High volatility (VIX ≥ <span id="g-vix">20</span> or its 1-year percentile is ≥ <span id="g-vixpct">92</span>) → <b>stand aside</b>.</div>
       <div><b style="color:var(--text)">Key levels (R / S)</b> — nearest resistance and support from yesterday's high/low/close, the 5-day range and today's high/low. If price is within <span id="g-near">0.15%</span> of a level in your trade direction, the entry is blocked until it breaks or pulls back.</div>
       <div><b style="color:var(--text)">Entry, SL, targets</b> — <b>estimates</b> from an options-pricing model using India VIX, not live option quotes. SL = <span id="g-sl">30%</span> of the premium. Targets are sized from the time left in the session (VIX-based expected move × √time left), capped just below the next key level, and priced after time decay. The % under each target is the approximate chance Nifty touches that level (random-walk estimate). Strike choice (ITM/ATM/OTM) depends on grade, days to expiry (DTE), volatility and room to the next level. Enter your real fill and the plan stays locked.</div>
-      <div><b style="color:var(--text)">Signal validity &amp; cooldown</b> — a call stays visible and remains the active setup until the underlying moves adversely by the configured invalidation threshold or a strong opposite setup is confirmed or the signal window ends. A weaker/neutral score does not erase it. The adverse threshold uses a completed 5-minute close. After invalidation, a fresh setup must complete confirmation and respect the <span id="g-gap">45 min</span> re-entry cooldown.</div>
+      <div><b style="color:var(--text)">Signal validity &amp; cooldown</b> — a call stays visible and remains the active setup until the underlying moves adversely by the configured invalidation threshold or a strong opposite setup is confirmed or the signal window ends. A weaker/neutral score does not erase it. The adverse threshold uses a completed 5-minute close. Entry is fresh for 90 seconds, requires confirmation until 5 minutes, then requires reassessment for a new 90-second window. After invalidation, a fresh setup must complete confirmation and respect the <span id="g-gap">45 min</span> re-entry cooldown.</div>
       <div><b style="color:var(--text)">Setup status</b> — HOLD: signal still agrees. CAUTION: conviction has dropped. INVALIDATED: the underlying crossed the configured adverse-move threshold or a strong opposite setup was confirmed. The original setup remains visible with a NO LONGER VALID warning; do not enter it. "T1 reached" means consider booking profit.</div>
       <div><b style="color:var(--text)">SMR / PCR</b> — put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1). New signals pause when PCR is unavailable or older than 30 minutes. Source timestamps are required for spot, VIX and PCR.</div>
       <div style="color:var(--muted)">Decision-support only, not financial advice. Scoring rules are untested; verify against your own fills before relying on them.</div>
@@ -526,6 +527,7 @@ setInterval(updateClock, 1000);
 </script>
 </body>
 </html>
+
 
 
 

@@ -404,7 +404,7 @@
         </div>
         <div class="entry-exec-row">
           <input id="sigEntryInput" type="number" step="0.05" min="0.05" inputmode="decimal" placeholder="Your fill ₹">
-          <button type="button" id="sigUseLiveBtn" class="entry-btn" onclick="useLiveSignalEntry()">Use live</button>
+          <button type="button" id="sigUseLiveBtn" class="entry-btn" onclick="useLiveSignalEntry()">Use estimate</button>
           <button type="button" id="sigConfirmBtn" class="entry-btn entry-btn-primary" onclick="confirmSignalEntry()">✓ Confirm entry</button>
         </div>
         <div id="sigActualNote" class="entry-actual-note">Enter the price you actually paid. SL and targets stay at the planned levels.</div>
@@ -449,15 +449,18 @@
       <div><b style="color:var(--text)">Market regime</b> — based on India VIX. Normal → full size; Elevated (VIX ≥ 16) → half size; High volatility (VIX ≥ <span id="g-vix">20</span> or its 1-year percentile is ≥ <span id="g-vixpct">92</span>) → <b>stand aside</b>.</div>
       <div><b style="color:var(--text)">Key levels (R / S)</b> — nearest resistance and support from yesterday's high/low/close, the 5-day range and today's high/low. If price is within <span id="g-near">0.15%</span> of a level in your trade direction, the entry is blocked until it breaks or pulls back.</div>
       <div><b style="color:var(--text)">Entry, SL, targets</b> — <b>estimates</b> from an options-pricing model using India VIX, not live option quotes. SL = <span id="g-sl">30%</span> of the premium. Targets are sized from the time left in the session (VIX-based expected move × √time left), capped just below the next key level, and priced after time decay. The % under each target is the approximate chance Nifty touches that level (random-walk estimate). Strike choice (ITM/ATM/OTM) depends on grade, days to expiry (DTE), volatility and room to the next level. Enter your real fill and the plan stays locked.</div>
-      <div><b style="color:var(--text)">Entry window &amp; cooldown</b> — a setup can be confirmed for <span id="g-entryValid">15 min</span>; a new setup in the same direction needs <span id="g-gap">45 min</span>.</div>
-      <div><b style="color:var(--text)">Setup status</b> — HOLD: signal still agrees. CAUTION: conviction has dropped. EXIT: estimated premium hit the stop zone or a strong opposite signal appeared. "T1 reached" means consider booking profit.</div>
-      <div><b style="color:var(--text)">SMR / PCR</b> — put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1). Skipped when PCR data is unavailable.</div>
+      <div><b style="color:var(--text)">Signal validity &amp; cooldown</b> — a call stays visible and remains the active setup until the underlying moves adversely by the configured invalidation threshold or a strong opposite setup is confirmed. A weaker/neutral score does not erase it. After invalidation, a fresh setup must complete confirmation and respect the <span id="g-gap">45 min</span> re-entry cooldown.</div>
+      <div><b style="color:var(--text)">Setup status</b> — HOLD: signal still agrees. CAUTION: conviction has dropped. INVALIDATED: the underlying crossed the configured adverse-move threshold or a strong opposite setup was confirmed. The original setup remains visible with a NO LONGER VALID warning; do not enter it. "T1 reached" means consider booking profit.</div>
+      <div><b style="color:var(--text)">SMR / PCR</b> — put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1). New signals pause when PCR is unavailable or older than 30 minutes.</div>
       <div style="color:var(--muted)">Decision-support only, not financial advice. Scoring rules are untested; verify against your own fills before relying on them.</div>
     </div>
   </details>
 
-  <div style="padding:10px 16px 4px;font-size:0.68rem;font-weight:700;color:var(--muted);letter-spacing:0.08em;text-transform:uppercase;border-top:1px solid var(--border)">Today's Signal Log</div>
-  <div class="signal-log" id="sigLog"><div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals yet today</div></div>
+  <div style="padding:10px 16px 4px;display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--border)">
+    <div style="font-size:0.68rem;font-weight:700;color:var(--muted);letter-spacing:0.08em;text-transform:uppercase">Recorded Signal History · retained across days</div>
+    <button type="button" class="entry-btn" onclick="exportSignalHistoryCSV()">↓ Export signal CSV</button>
+  </div>
+  <div class="signal-log" id="sigLog" style="max-height:320px"><div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals recorded yet</div></div>
 </div>
 
 <!-- ── TRADING LOG ── -->
@@ -466,7 +469,7 @@
   <div class="tlog-header">
     <div>
       <div style="font-family:'Inter',sans-serif;font-size:0.8rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--accent)">📓 Trading Log</div>
-      <div style="font-size:0.68rem;color:var(--muted);margin-top:2px">Entry validity remains 15 min · saved locally &amp; optional GitHub sync</div>
+      <div style="font-size:0.68rem;color:var(--muted);margin-top:2px">Signal remains active until invalidation · actual fills/exits are manually recorded</div>
     </div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
       <div id="tlogStorageStatus" style="font-size:0.68rem;color:var(--muted)">Loading...</div>

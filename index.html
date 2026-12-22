@@ -256,7 +256,7 @@
     <h3>Put / Call Ratio — Intraday</h3>
     <div class="pcr-display">
       <div style="font-size:0.7rem;color:var(--muted);margin-bottom:4px;display:flex;justify-content:space-between;align-items:center;width:100%">
-        <span>NIFTY PCR · Updates every 15 min</span>
+        <span>NIFTY PCR · 15-min NSE session capture</span>
         <span id="pcrLastUpdated" style="color:var(--muted);font-size:0.65rem">—</span>
       </div>
       <div style="display:flex;align-items:baseline;gap:12px;justify-content:center">
@@ -277,7 +277,7 @@
 
     <div style="margin-top:12px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-        <div style="font-size:0.72rem;color:var(--muted);font-weight:600;letter-spacing:0.06em;text-transform:uppercase">Intraday PCR Trend (15-min intervals)</div>
+        <div style="font-size:0.72rem;color:var(--muted);font-weight:600;letter-spacing:0.06em;text-transform:uppercase">Intraday PCR Trend · NSE session only</div>
         <div style="display:flex;align-items:center;gap:6px;font-size:0.68rem;color:var(--muted)">
           <span id="pcrDataPoints">0</span> data points
         </div>
@@ -460,7 +460,8 @@
     <div style="font-size:0.68rem;font-weight:700;color:var(--muted);letter-spacing:0.08em;text-transform:uppercase">Recorded Signal History · retained across days</div>
     <button type="button" class="entry-btn" onclick="exportSignalHistoryCSV()">↓ Export signal CSV</button>
   </div>
-  <div class="signal-log" id="sigLog" style="max-height:320px"><div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals recorded yet</div></div>
+  <details style="padding:12px 16px"><summary>Historical candle replay</summary><p>Upload local CSV timestamp,open,high,low,close with timezone-qualified ISO 5-minute candle starts. Evaluates recorded signals on underlying movement. Does not reconstruct signals or option returns.</p><input type="file" accept=".csv,text/csv" onchange="runSignalReplay(this)"><pre id="replayResult" aria-live="polite" style="white-space:pre-wrap"></pre></details>
+<div class="signal-log" id="sigLog" style="max-height:320px"><div style="color:var(--muted);font-size:0.72rem;text-align:center;padding:8px">No signals recorded yet</div></div>
 </div>
 
 <!-- ── TRADING LOG ── -->
@@ -521,7 +522,10 @@ setInterval(() => flushStaleIntradaySignals(resetSignalUI), 15000);
 updateClock();
 setInterval(updateClock, 1000);
 // loadBaseDashboard() is now driven by signal-engine.js (every 15s) — not called here.
-loadNiftyChart("1d");
+// The signal engine automatically refreshes the selected chart.
 </script>
 </body>
 </html>
+
+
+

@@ -404,7 +404,7 @@
         </div>
         <div class="entry-exec-row">
           <input id="sigEntryInput" type="number" step="0.05" min="0.05" inputmode="decimal" placeholder="Your fill ₹">
-          <button type="button" id="sigUseLiveBtn" class="entry-btn" onclick="useLiveSignalEntry()">Use estimate</button>
+          <button type="button" id="sigUseLiveBtn" class="entry-btn" onclick="useLiveSignalEntry()">Use model estimate</button>
           <button type="button" id="sigConfirmBtn" class="entry-btn entry-btn-primary" onclick="confirmSignalEntry()">✓ Confirm entry</button>
         </div>
         <div id="sigActualNote" class="entry-actual-note">Enter the price you actually paid. SL and targets stay at the planned levels.</div>
@@ -432,7 +432,7 @@
         <div class="data-row"><span class="label">PCR (NSE OI)</span><span class="val" id="si-pcr">—</span></div>
         <div class="data-row"><span class="label">A/D Ratio</span><span class="val" id="si-ad">—</span></div>
         <div class="data-row"><span class="label">Breadth</span><span class="val" id="si-breadth">—</span></div>
-        <div class="data-row"><span class="label">Trend (VWAP)</span><span class="val" id="si-trend">—</span></div>
+        <div class="data-row"><span class="label">Trend (VWAP / proxy)</span><span class="val" id="si-trend">—</span></div>
         <div class="data-row"><span class="label">ATM Strike</span><span class="val" id="si-atm">—</span></div>
         <div class="data-row"><span class="label">Signal Time</span><span class="val" id="si-time">—</span></div>
       </div>
@@ -443,15 +443,15 @@
     <summary style="cursor:pointer;font-weight:700;color:var(--accent);letter-spacing:0.04em">ℹ️ How to read these signals</summary>
     <div style="margin-top:8px;display:grid;gap:8px">
       <div><b style="color:var(--text)">When signals start</b> — nothing is issued before <b id="g-start">10:00</b> IST. The engine first needs at least <span id="g-candles">9</span> five-minute candles of today, previous-day levels, India VIX history, market breadth and fresh feeds (shown as the "Data readiness" checklist). Once ready, a direction must hold for <span id="g-confirm">5</span> minutes ("SETUP FORMING") before it becomes a signal. Between 10:00 and 10:15 the grade is also reduced slightly, so only stronger setups qualify.</div>
-      <div><b style="color:var(--text)">Score</b> — adds up six checks: Momentum (±2), Trend (±2), Gap (±1), Opening Range (±1), Breadth (±2) and SMR (±1), so the range is about −9 to +9. <b>Positive = bullish (CE), negative = bearish (PE).</b> A setup only appears when the score reaches <b id="g-minScore">±3</b> or more; anything weaker is "NO TRADE — sideways". Hover a coloured pill to see exactly how that factor scored.</div>
+      <div><b style="color:var(--text)">Score</b> — adds up six checks: Momentum (±2), Trend (±2), Gap (±1), Opening Range (±1), Breadth (±2) and SMR (±1), so the range is about −9 to +9. <b>Positive = bullish (CE), negative = bearish (PE).</b> A setup only appears when the score reaches <b id="g-minScore">±3</b> or more; anything weaker is "NO TRADE — sideways". 15-minute, hourly and daily disagreement can reduce the grade. Hover a coloured pill to see exactly how that factor scored.</div>
       <div><b style="color:var(--text)">Grade (0–10)</b> — conviction in the setup. A ≥ 8.5 · B 7–8.4 · C 5.5–6.9 · D below 5.5. It starts from the score, then loses points for elevated volatility, the first hour of trading, or little room before the next key level, and gains for trend confirmation. <b>Only A and B setups are logged</b>; C/D show "wait / paper only".</div>
       <div><b style="color:var(--text)">Confidence badge</b> — HIGH = A, MEDIUM = B, LOW = C or D.</div>
       <div><b style="color:var(--text)">Market regime</b> — based on India VIX. Normal → full size; Elevated (VIX ≥ 16) → half size; High volatility (VIX ≥ <span id="g-vix">20</span> or its 1-year percentile is ≥ <span id="g-vixpct">92</span>) → <b>stand aside</b>.</div>
       <div><b style="color:var(--text)">Key levels (R / S)</b> — nearest resistance and support from yesterday's high/low/close, the 5-day range and today's high/low. If price is within <span id="g-near">0.15%</span> of a level in your trade direction, the entry is blocked until it breaks or pulls back.</div>
       <div><b style="color:var(--text)">Entry, SL, targets</b> — <b>estimates</b> from an options-pricing model using India VIX, not live option quotes. SL = <span id="g-sl">30%</span> of the premium. Targets are sized from the time left in the session (VIX-based expected move × √time left), capped just below the next key level, and priced after time decay. The % under each target is the approximate chance Nifty touches that level (random-walk estimate). Strike choice (ITM/ATM/OTM) depends on grade, days to expiry (DTE), volatility and room to the next level. Enter your real fill and the plan stays locked.</div>
-      <div><b style="color:var(--text)">Signal validity &amp; cooldown</b> — a call stays visible and remains the active setup until the underlying moves adversely by the configured invalidation threshold or a strong opposite setup is confirmed. A weaker/neutral score does not erase it. After invalidation, a fresh setup must complete confirmation and respect the <span id="g-gap">45 min</span> re-entry cooldown.</div>
+      <div><b style="color:var(--text)">Signal validity &amp; cooldown</b> — a call stays visible and remains the active setup until the underlying moves adversely by the configured invalidation threshold or a strong opposite setup is confirmed or the signal window ends. A weaker/neutral score does not erase it. The adverse threshold uses a completed 5-minute close. After invalidation, a fresh setup must complete confirmation and respect the <span id="g-gap">45 min</span> re-entry cooldown.</div>
       <div><b style="color:var(--text)">Setup status</b> — HOLD: signal still agrees. CAUTION: conviction has dropped. INVALIDATED: the underlying crossed the configured adverse-move threshold or a strong opposite setup was confirmed. The original setup remains visible with a NO LONGER VALID warning; do not enter it. "T1 reached" means consider booking profit.</div>
-      <div><b style="color:var(--text)">SMR / PCR</b> — put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1). New signals pause when PCR is unavailable or older than 30 minutes.</div>
+      <div><b style="color:var(--text)">SMR / PCR</b> — put/call ratio scaled 0–100. Above 60 = bounce-prone (+1), below 20 = fall-prone (−1). New signals pause when PCR is unavailable or older than 30 minutes. Source timestamps are required for spot, VIX and PCR.</div>
       <div style="color:var(--muted)">Decision-support only, not financial advice. Scoring rules are untested; verify against your own fills before relying on them.</div>
     </div>
   </details>

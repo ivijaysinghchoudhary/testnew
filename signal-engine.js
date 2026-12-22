@@ -177,6 +177,16 @@ const positive = n => Number.isFinite(n) && n > 0;
 function freshTime(t, maxMs, now = Date.now()) {
   return Number.isFinite(t) && t <= now + CFG.maxSourceSkewSec * 1000 && now - t <= maxMs;
 }
+function timestampCheck(label,row,now=Date.now()){
+  const raw=row?.timestamp || row?.lastUpdateTime || row?.lastUpdate;
+  const at=sourceTime(raw),ok=freshTime(at,CFG.maxFeedAgeSec*1000,now);
+  if(raw==null || raw==="")return {label:label+" · missing",ok:false};
+  if(!Number.isFinite(at))return {label:label+" · unrecognised: "+String(raw).slice(0,48),ok:false};
+  const age=Math.floor((now-at)/1000);
+  const stamp=new Date(at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})+" IST";
+  const detail=age < -CFG.maxSourceSkewSec ? "future by "+(-age)+"s" : age>CFG.maxFeedAgeSec ? "stale · "+age+"s old" : "age "+Math.max(0,age)+"s";
+  return {label:label+" · "+detail+" · "+stamp,ok};
+}
 function parsePcr(j) {
   if (j == null) return null;
   for (const v of [j.pcr, j.PCR, j.data && j.data.pcr, j.nifty && j.nifty.pcr]) if (typeof v === "number" && isFinite(v) && v > 0) return v;
@@ -760,10 +770,8 @@ function readiness(x) { // x: { sess, intra, daily, vixPct, n100ok, rowsAt, pcr 
   items.push({ label: "Nifty 100 breadth", ok: !!x.n100ok });
   if (x.sess.open) items.push({ label: "NSE index feed is fresh", ok: !!x.rowsAt && now - x.rowsAt <= CFG.maxFeedAgeSec * 1000 });
   items.push({ label: "Valid spot, previous close and VIX", ok: [x.spot, x.prev, x.vix].every(positive) });
-  const stamp = row => sourceTime(row?.timestamp || row?.lastUpdateTime || row?.lastUpdate);
-  const spotAt = stamp(x.nifty), vixAt = stamp(x.vixRow);
-  items.push({ label: "Spot source timestamp", ok: freshTime(spotAt, CFG.maxFeedAgeSec * 1000) });
-  items.push({ label: "VIX source timestamp", ok: freshTime(vixAt, CFG.maxFeedAgeSec * 1000) });
+  items.push(timestampCheck("Spot source timestamp",x.nifty,now));
+  items.push(timestampCheck("VIX source timestamp",x.vixRow,now));
   items.push({ label: "PCR fresh (≤30 min)", ok: positive(x.pcr) });
   items.push({ label: "Spot agrees with latest completed candle", ok: !!x.intra && (() => {
     const bars = completedBars(x.intra, t.date); const last = bars.at(-1);
@@ -885,6 +893,7 @@ if(!qualified||current.approval?.id!==shown.id)current.approval=null;
     }
     
     if (active) { state.log = state.log.map(r => r.id === active.id ? { ...active } : r); saveState(); }
+    if (sess.active) view.monitor = readinessHtml(rd, tooEarly, sess.t.mins);
     view.ctx = { vix, pcr: c.pcr };
     renderSignal(view);
     autoManage(spot, sess); renderTlog(); renderOpenPos(spot);
@@ -995,6 +1004,7 @@ window.runSignalReplay=async input=>{
 };
 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
 })();
+
 
 
 

@@ -206,22 +206,37 @@ async function fetchJson(url, ms = 7000) {
   finally { clearTimeout(to); }
 }
 let optionBook=null;
+let optionBookError="Waiting for option chain";
 async function refreshOptionBook(){
   if(!session().open){optionBook=null;return;}
-  try {
-    const j=await fetchJson(CFG.worker.replace(/\/$/,"")+"/nse/api/option-chain-indices?symbol=NIFTY");
-    const at=sourceTime(j.records?.timestamp || j.timestamp);
-    if(!freshTime(at,90000)||!isSessionTimestamp(at,session().t.date))throw Error("Stale chain");
-    const quotes=[];
-    for(const row of j.records?.data || [])for(const dir of ["CE","PE"]){
+  const exp=getTargetExpiry().apiDate,w=CFG.worker.endsWith("/")?CFG.worker.slice(0,-1):CFG.worker;
+  const urls=[w+"/nse/api/option-chain-v3?type=Indices&symbol=NIFTY&expiry="+encodeURIComponent(exp),w+"/nse/api/option-chain-indices?symbol=NIFTY"];
+  for(const url of urls)try{
+    const j=await fetchJson(url),at=sourceTime(j.records?.timestamp||j.timestamp),rows=j.records?.data||j.filtered?.data||j.data;
+    if(!Array.isArray(rows)||!freshTime(at,90000)||!isSessionTimestamp(at,session().t.date)||!session().open)continue;
+    const quotes=[];for(const row of rows)for(const dir of ["CE","PE"]){
       const x=row[dir];if(!x)continue;
-      const bid=Number(x.bidprice),ask=Number(x.askPrice),volume=Number(x.totalTradedVolume),oi=Number(x.openInterest);
+      const bid=Number(x.bidprice??x.bidPrice),ask=Number(x.askPrice??x.askprice),volume=Number(x.totalTradedVolume),oi=Number(x.openInterest);
       if(![bid,ask,volume,oi].every(positive)||ask<bid)continue;
-      const spread=(ask-bid)/((ask+bid)/2)*100;
-      if(spread<=5)quotes.push({dir,strike:Number(x.strikePrice),expiry:x.expiryDate,bid,ask,volume,oi,spread,at});
+      const spread=(ask-bid)/((ask+bid)/2)*100, strike=Number(x.strikePrice??row.strikePrice),expiry=x.expiryDate||row.expiryDate||exp;
+      if(spread<=5&&positive(strike))quotes.push({dir,strike,expiry,bid,ask,volume,oi,spread,at});
     }
-    optionBook={at,quotes};
-  }catch{optionBook=null;}
+    if(quotes.length){optionBook={at,quotes};optionBookError="";return;}
+  }catch(e){optionBookError=String(e.message||e);}
+  optionBook=null;optionBookError="No fresh liquid quotes returned by either chain endpoint";
+}
+let lastIndexRetry=0;
+function indexRows(feed){return Array.isArray(feed?.data)?feed.data.map(r=>({...r,timestamp:r.timestamp||r.lastUpdateTime||r.lastUpdate||feed.timestamp})):null;}
+async function fetchIndexFeed(){
+  const first=await nseAPI("/api/allIndices"),rows=indexRows(first);
+  const fresh=rs=>{const n=rs&&findIndex(rs,"NIFTY 50"),v=rs&&findIndex(rs,"INDIA VIX");return n&&v&&[n,v].every(r=>freshTime(sourceTime(r.timestamp),CFG.maxFeedAgeSec*1000));};
+  if(fresh(rows)||Date.now()-lastIndexRetry<60000)return rows;
+  lastIndexRetry=Date.now();
+  try{const retry=indexRows(await nseAPI("/api/allIndices?_="+Date.now()));
+    if(fresh(retry))return retry;
+    const stamp=rs=>Math.min(...["NIFTY 50","INDIA VIX"].map(k=>sourceTime(findIndex(rs||[],k)?.timestamp)||0));
+    return stamp(retry)>stamp(rows)?retry:rows;
+  }catch{return rows;}
 }
 function quoteFor(dir,strike,expiry){
   if(!optionBook||!session().open||!freshTime(optionBook.at,90000))return null;
@@ -796,8 +811,7 @@ async function tick() {
     const ok = await loadBaseDashboard();
     // allIndices exposes its exchange timestamp at the response root.
     // Use the rows and timestamp from the same response for signal decisions.
-    const feed = ok === false ? null : await nseAPI("/api/allIndices");
-    const rows = Array.isArray(feed?.data) ? feed.data.map(r => ({ ...r, timestamp: feed.timestamp || r.timestamp })) : null;
+    const rows = ok === false ? null : await fetchIndexFeed();
     if (!rows) { current.dataPaused = true; renderSignal({ cls: "sideways", headline: "⚠ No market data", subtitle: "NSE index feed unreachable — retrying", reason: "Cannot compute signals without index data. Check network / proxy." }); return; }
     const nifty = findIndex(rows, "NIFTY 50"), vixRow = findIndex(rows, "INDIA VIX"), n100 = findIndex(rows, "NIFTY 100");
     if (!nifty || !vixRow) { current.dataPaused = true; renderSignal({ cls: "sideways", headline: "⚠ Index rows missing", subtitle: "NIFTY 50 / INDIA VIX not in feed", reason: "" }); return; }
@@ -863,7 +877,7 @@ async function tick() {
       else {
         const exp = getTargetExpiry(), pick = chooseStrike(dir, { S: spot, vix, exp, grade: gr, room, regime, levelPts: nxt ? Math.abs(nxt.p - spot) : null });
         const quote=quoteFor(dir,pick.rec.K,exp.apiDate);
-        if(!quote){view.banner="Fresh liquid option quote required.";} else {
+        if(!quote){view.banner="Fresh liquid option quote required. "+(optionBookError||"Selected strike has no matching quote.");} else {
         const reason = `Timeframes 15m/1h/daily: ${JSON.stringify(c.mtf)}. ${dir === "CE" ? "Bullish" : "Bearish"} bias: ${a.parts.map(p => p.t).join(" · ")}. ${regime.desc}`;
         active = makeSetup(dir, c, gr, reason, exp, { res: above, sup: below }, pick);
         state.setups[active.id] = active; state.activeId = active.id; state.lastShownId = active.id; state.log.push(active); saveState(); renderSigLog();
@@ -915,7 +929,7 @@ if(!qualified||current.approval?.id!==shown.id)current.approval=null;
 
 // ───────── "How to read" guide: numbers come from live settings so the text never goes stale ─────────
 function renderGuide() {
-  const v = { "g-minScore": "±" + CFG.minScore, "g-entryValid": CFG.entryValidMin + " min", "g-gap": CFG.setupGapMin + " min",
+  const v = { "g-minScore": "±" + CFG.minScore, "g-entryValid": "90 seconds", "g-gap": CFG.setupGapMin + " min",
     "g-sl": Math.round(CFG.slPct * 100) + "%", "g-vix": CFG.vixAvoid, "g-vixpct": CFG.vixPctAvoid, "g-near": CFG.nearLevelPct + "%", "g-start": hhmm(CFG.signalStartMin), "g-candles": CFG.minCandles, "g-confirm": CFG.confirmMin };
   Object.keys(v).forEach(id => setText(id, v[id]));
 }

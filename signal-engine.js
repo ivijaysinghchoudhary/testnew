@@ -179,13 +179,18 @@ function freshTime(t, maxMs, now = Date.now()) {
 }
 function timestampCheck(label,row,now=Date.now()){
   const raw=row?.timestamp || row?.lastUpdateTime || row?.lastUpdate;
-  const at=sourceTime(raw),ok=freshTime(at,CFG.maxFeedAgeSec*1000,now);
   if(raw==null || raw==="")return {label:label+" · missing",ok:false};
+  const at=sourceTime(raw),ok=freshTime(at,CFG.maxFeedAgeSec*1000,now);
   if(!Number.isFinite(at))return {label:label+" · unrecognised: "+String(raw).slice(0,48),ok:false};
-  const age=Math.floor((now-at)/1000);
-  const stamp=new Date(at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})+" IST";
-  const detail=age < -CFG.maxSourceSkewSec ? "future by "+(-age)+"s" : age>CFG.maxFeedAgeSec ? "stale · "+age+"s old" : "age "+Math.max(0,age)+"s";
-  return {label:label+" · "+detail+" · "+stamp,ok};
+  const minuteOnly=typeof raw==="string" && /^\d{2}-[A-Za-z]{3}-\d{4}[ T]\d{2}:\d{2}$/.test(raw);
+  const age=Math.floor((now-at)/1000),low=minuteOnly?Math.max(0,age-59):Math.max(0,age);
+  const stamp=new Date(at).toLocaleString("en-IN",{timeZone:"Asia/Kolkata",day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit",...(minuteOnly?{}:{second:"2-digit"}),hour12:false})+" IST";
+  let detail;
+  if(age < -CFG.maxSourceSkewSec)detail="future by "+(-age)+"s";
+  else if(minuteOnly && !ok && low<=CFG.maxFeedAgeSec)detail="freshness uncertain · "+low+"–"+Math.max(0,age)+"s old";
+  else if(!ok)detail="stale · "+(minuteOnly?low+"–"+Math.max(0,age):Math.max(0,age))+"s old";
+  else detail="age "+(minuteOnly?low+"–"+Math.max(0,age):Math.max(0,age))+"s";
+  return {label:label+" · "+detail+" · "+stamp+(row?.timestampScope==="shared"?" · shared NSE time":""),ok};
 }
 function parsePcr(j) {
   if (j == null) return null;
@@ -226,7 +231,7 @@ async function refreshOptionBook(){
   optionBook=null;optionBookError="No fresh liquid quotes returned by either chain endpoint";
 }
 let lastIndexRetry=0;
-function indexRows(feed){return Array.isArray(feed?.data)?feed.data.map(r=>({...r,timestamp:r.timestamp||r.lastUpdateTime||r.lastUpdate||feed.timestamp})):null;}
+function indexRows(feed){return Array.isArray(feed?.data)?feed.data.map(r=>{const own=r.timestamp||r.lastUpdateTime||r.lastUpdate;return {...r,timestamp:own||feed.timestamp,timestampScope:own?"instrument":"shared"};}):null;}
 async function fetchIndexFeed(){
   const first=await nseAPI("/api/allIndices"),rows=indexRows(first);
   const fresh=rs=>{const n=rs&&findIndex(rs,"NIFTY 50"),v=rs&&findIndex(rs,"INDIA VIX");return n&&v&&[n,v].every(r=>freshTime(sourceTime(r.timestamp),CFG.maxFeedAgeSec*1000));};

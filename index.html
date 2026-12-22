@@ -175,6 +175,7 @@
 </style>
 </head>
 <body>
+<button id="tlOpen" type="button" hidden>Learning Mode</button>
 
 <nav class="dash-nav" id="dashNav"></nav>
 
@@ -512,6 +513,8 @@
   <div style="position:relative;height:420px;margin-top:10px"><canvas id="niftyChart"></canvas></div>
 </div>
 
+<section id="tlLearningRoot" tabindex="-1" aria-label="Trading Learning Mode" hidden></section>
+<script src="./learning-mode.js" defer></script>
 <!-- Script order matters: shared -> core -> engine -->
 <script src="./shared.js"></script>
 <script src="./dashboard-core.js"></script>
@@ -527,6 +530,7 @@ setInterval(updateClock, 1000);
 </script>
 </body>
 </html>
+
 
 
 

@@ -338,10 +338,6 @@
   <div id="cloudRecords"></div>
 </details>
 <script src="./cloud-dashboard.js" defer></script>
-<div id="heldPositions" hidden>
-  <div class="section-label">Open positions · fixed strikes</div>
-  <div id="heldPositionCards"></div>
-</div>
 <div class="section-label">Intraday Option Signal Engine · new setups</div>
 <div class="signal-panel">
   <div class="signal-header">
@@ -503,6 +499,10 @@
       <button type="submit" class="entry-btn entry-btn-primary">Save actual trade</button>
     </form>
     <p id="manualTradeStatus" role="status" style="font-size:.75rem"></p>
+    <div id="heldPositions" hidden>
+      <h3>Open trade validation · fixed strikes</h3>
+      <div id="heldPositionCards"></div>
+    </div>
   </details>
   <div class="tlog-header">
     <div>

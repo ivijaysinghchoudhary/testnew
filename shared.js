@@ -97,11 +97,15 @@ const _nseWorkerRequests = new Map();
 async function nseAPI(path, timeoutMs = 16000) {
   const workerBase = String(NSE_WORKER_URL || "").trim().replace(/\/+$/, "");
   const key = path.split("?")[0];
+  // The proxy cache can retain an old allIndices response. Use a shared
+  // 30-second bucket for this route while preserving the source timestamp.
+  const proxyPath = path === "/api/allIndices"
+    ? path + "?_=" + Math.floor(Date.now() / 30000) : path;
   if (workerBase && Date.now() >= (_nseWorkerBackoff.get(key) || 0)) {
     if (_nseWorkerRequests.has(path)) return _nseWorkerRequests.get(path);
     const request = (async () => {
       try {
-      const r = await fetch(workerBase + "/nse" + path, {
+      const r = await fetch(workerBase + "/nse" + proxyPath, {
         signal: AbortSignal.timeout(Math.min(timeoutMs || 16000, 8000)),
         headers: { "Accept": "application/json" },
         cache: "no-store"

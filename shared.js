@@ -92,28 +92,56 @@ async function jinaJSON(url, timeoutMs = 16000) {
   return JSON.parse(txt);
 }
 
-let _nseWorkerDownUntil = 0;
+const _nseWorkerBackoff = new Map();
+const _nseWorkerRequests = new Map();
 async function nseAPI(path, timeoutMs = 16000) {
   const workerBase = String(NSE_WORKER_URL || "").trim().replace(/\/+$/, "");
-  if (workerBase && Date.now() > _nseWorkerDownUntil) {
-    try {
+  const key = path.split("?")[0];
+  if (workerBase && Date.now() >= (_nseWorkerBackoff.get(key) || 0)) {
+    if (_nseWorkerRequests.has(path)) return _nseWorkerRequests.get(path);
+    const request = (async () => {
+      try {
       const r = await fetch(workerBase + "/nse" + path, {
         signal: AbortSignal.timeout(Math.min(timeoutMs || 16000, 8000)),
         headers: { "Accept": "application/json" },
         cache: "no-store"
       });
+      // The proxy deliberately stops fetching outside its configured hours.
+      // Preserve that response instead of sending the request to Jina.
+      if (r.status === 503 && (r.headers.get("content-type") || "").includes("json")) {
+        const data = await r.json();
+        if (data?.marketClosed === true) {
+          const closed = new Error("NSE proxy is paused outside " + (data.marketHours || "its configured hours") + ". Data will refresh automatically when it resumes.");
+          closed.marketClosed = true;
+          throw closed;
+        }
+      }
       if (r.ok) {
         const ct = (r.headers.get("content-type") || "").toLowerCase();
         if (ct.includes("json")) {
           const data = await r.json();
-          if (data && !data.error) return data;
+          if (data && !data.error) {
+            _nseWorkerBackoff.delete(key);
+            return data;
+          }
         }
       }
-      _nseWorkerDownUntil = Date.now() + 2 * 60 * 1000;
-    } catch {
-      _nseWorkerDownUntil = Date.now() + 2 * 60 * 1000;
+      throw new Error("NSE proxy returned HTTP " + r.status);
+      } catch (e) {
+        if (!e?.marketClosed) _nseWorkerBackoff.set(key, Date.now() + 5000);
+        throw e;
+      } finally {
+        _nseWorkerRequests.delete(path);
+      }
+    })();
+    _nseWorkerRequests.set(path, request);
+    try { return await request; }
+    catch (e) {
+      if (e?.marketClosed || key === "/api/allIndices") throw e;
     }
   }
+  // NSE blocks the Jina route for allIndices. Retry the proxy on the next refresh.
+  if (key === "/api/allIndices") throw new Error("NSE proxy temporarily unavailable. Retrying automatically.");
   return jinaJSON(NSE_BASE + path, timeoutMs);
 }
 

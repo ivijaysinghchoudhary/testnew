@@ -11,6 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <link rel="stylesheet" href="./shared.css">
+<link rel="stylesheet" href="./cloud-dashboard.css">
 <style>
 /* ── MARKET NEWS TOGGLE ── */
 .market-news-toggle {
@@ -324,6 +325,19 @@
 </div>
 
 <!-- ── OPTION SIGNAL ENGINE ── -->
+<details id="cloudSignalPanel" class="cloud-signals">
+  <summary>Cloud scanner · background signal history</summary>
+  <p>Read-only records from your Cloudflare Worker. Check the scan time and data status before interpreting any setup.</p>
+  <form id="cloudConnectForm">
+    <label>Worker URL <input id="cloudWorkerUrl" type="url" placeholder="https://your-worker.workers.dev" required></label>
+    <label>Access token <input id="cloudAccessToken" type="password" autocomplete="off" required></label>
+    <button type="submit">Connect</button>
+    <button type="button" id="cloudDisconnect" hidden>Disconnect</button>
+  </form>
+  <p id="cloudStatus" role="status">Disconnected.</p>
+  <div id="cloudRecords"></div>
+</details>
+<script src="./cloud-dashboard.js" defer></script>
 <div class="section-label">Intraday Option Signal Engine</div>
 <div class="signal-panel">
   <div class="signal-header">

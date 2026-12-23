@@ -1,0 +1,9 @@
+.cloud-signals { margin: 12px 0; padding: 14px; border: 1px solid var(--border, #475569); border-radius: 10px; }
+.cloud-signals summary { cursor: pointer; font-weight: 700; }
+.cloud-signals p { margin: 10px 0; font-size: .85rem; }
+.cloud-signals form { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+.cloud-signals label { display: grid; gap: 4px; font-size: .8rem; }
+.cloud-signals input, .cloud-signals button { padding: 8px; border: 1px solid #64748b; border-radius: 6px; font: inherit; }
+.cloud-signals button { cursor: pointer; }
+.cloud-signals [hidden] { display: none !important; }
+.cloud-signals article { border-top: 1px solid var(--border, #475569); padding: 10px 0; font-size: .85rem; }

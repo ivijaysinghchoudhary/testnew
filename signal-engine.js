@@ -811,12 +811,35 @@ function heldLevels(e) {
   if (e.reviewLevels) return {sl:e.reviewLevels.sl,targets:e.reviewLevels.targets||[]};
   return {sl:e.plan?.sl,targets:Array.isArray(e.plan?.t)?e.plan.t:[]};
 }
-function heldFeedback(e,q,setup) {
+let positionMarketContext=null;
+function heldMarketRead(direction,ctx) {
+  if (!ctx || !["BUY CE","BUY PE"].includes(direction)) return null;
+  const sign=direction==="BUY CE"?1:-1, evidence=[];
+  for (const [label,value] of [["15m trend",ctx.mtf?.m15],["1h trend",ctx.mtf?.h1],["Daily trend",ctx.mtf?.daily]]) {
+    if (value===1 || value===0 || value===-1)
+      evidence.push({label,side:value===0?0:value*sign});
+  }
+  if (Number.isFinite(ctx.spot) && Number.isFinite(ctx.vwap) && ctx.vwap>0)
+    evidence.push({label:"Spot vs VWAP proxy",side:Math.sign(ctx.spot-ctx.vwap)*sign});
+  const supporting=evidence.filter(x=>x.side>0).length, opposing=evidence.filter(x=>x.side<0).length;
+  const bias=evidence.length<2?"insufficient":supporting>opposing?"supportive":opposing>supporting?"opposing":"mixed";
+  return {bias,evidence};
+}
+function heldRiskRead(e) {
+  const l=heldLevels(e), entry=Number(e.entryPrice), sl=Number(l.sl), target=Number(l.targets[0]);
+  if (!(entry>0 && sl>0 && sl<entry)) return null;
+  const risk=entry-sl;
+  return {risk,rr:target>entry?(target-entry)/risk:null,targets:[1,1.5,2].map(r=>entry+r*risk)};
+}
+function heldFeedback(e,q,setup,read=null) {
   const levels=heldLevels(e), sl=Number(levels.sl), t1=Number(levels.targets[0]);
   if (q && sl>0 && q.bid<=sl) return "Stop level reached on bid · review exit now.";
   if (setup?.lifecycle==="INVALIDATED") return "Original setup invalidated · review exit. "+(setup.invalidReason||"");
   if (q && t1>0 && q.bid>=t1) return "Target 1 reached on bid · review profit-taking.";
   if (!q) return "Fresh matching quote unavailable · check your broker for exit or hold decisions.";
+  if (!read || read.bias==="insufficient") return "Market context unavailable or incomplete · review manually.";
+  if (read.bias==="opposing") return "Market evidence opposes this position · review exit and your risk limit.";
+  if (read.bias==="mixed") return "Mixed market evidence · monitor closely against your risk limit.";
   if (!(sl>0)) return "No stop recorded · set review levels and check your broker.";
   return "HOLD / monitor by recorded levels · verify with your broker and trade plan.";
 }
@@ -836,7 +859,7 @@ function renderOpenPos() {
           '<div class="open-pos-head"><b>Fixed position · '+esc(e.direction)+' '+esc(e.strike)+'</b><span>'+esc(expiry)+'</span></div>'+
           '<div>Actual entry ₹'+num(e.entryPrice)+'</div>'+
           '<p data-held-quote></p><p data-held-feedback role="status"></p>'+
-          '<div data-held-levels></div>'+
+          '<div data-held-context></div><div data-held-levels></div><div data-held-risk></div>'+
           '<details><summary>Set review levels</summary><form data-held-form="levels" class="open-pos-actions">'+
           '<label>Stop ₹ <input name="sl" type="number" min="0.01" step="0.01" value="'+esc(l.sl||"")+'"></label>'+
           '<label>Target 1 ₹ <input name="target" type="number" min="0.01" step="0.01" value="'+esc(l.targets[0]||"")+'"></label>'+
@@ -850,11 +873,22 @@ function renderOpenPos() {
       const dir=e.direction==="BUY CE"?"CE":e.direction==="BUY PE"?"PE":null;
       const expiry=heldExpiry(e), q=dir&&expiry?quoteFor(dir,Number(e.strike),expiry):null;
       const l=heldLevels(e), setup=e.setupId?state.setups[e.setupId]:null;
+      const ctx=positionMarketContext && session().open && freshTime(positionMarketContext.at,CFG.maxFeedAgeSec*1000)
+        ? positionMarketContext:null;
+      const read=heldMarketRead(e.direction,ctx), risk=heldRiskRead(e);
       card.querySelector("[data-held-quote]").textContent=q
         ? "Matching bid ₹"+num(q.bid)+" · ask ₹"+num(q.ask)+" · source "+new Date(q.at).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata"})+" IST · gross bid change "+num((q.bid/e.entryPrice-1)*100,1)+"%"
         : "Matching quote unavailable or stale.";
-      card.querySelector("[data-held-feedback]").textContent=heldFeedback(e,q,setup);
+      card.querySelector("[data-held-feedback]").textContent=heldFeedback(e,q,setup,read);
+      card.querySelector("[data-held-context]").textContent=read
+        ? "Current market · "+read.bias+" · "+read.evidence.map(x=>x.label+" "+(x.side>0?"supports":x.side<0?"opposes":"neutral")).join(" / ")+
+          " · NIFTY "+num(ctx.spot,1)+" · support "+num(ctx.support,1)+" / resistance "+num(ctx.resistance,1)
+        : "Current market assessment unavailable or stale.";
       card.querySelector("[data-held-levels]").textContent="Review stop ₹"+num(l.sl)+" · targets "+(l.targets.length?l.targets.map(x=>"₹"+num(x)).join(" / "):"—");
+      card.querySelector("[data-held-risk]").textContent=risk
+        ? "Risk per unit ₹"+num(risk.risk)+(risk.rr?" · T1 reward/risk "+num(risk.rr,2)+":1":"")+
+          " · illustrative 1R / 1.5R / 2R targets ₹"+risk.targets.map(x=>num(x)).join(" / ")+" (before costs)"
+        : "Set a stop below your actual entry to calculate illustrative risk-based targets.";
     }
   } catch(err) { console.warn("[positions] display failed",err); }
 }
@@ -1099,6 +1133,7 @@ function previewAllowed(rd, nifty, vixRow, date) {
   return sourcePair(nifty, vixRow).every(t => Number.isFinite(t) && t <= now && now - t <= PREVIEW_MAX_AGE_MS && istDateOf(t) === date);
 }
 function showDataPause(reason, monitor = "", preview = null) {
+  positionMarketContext=null;
   pauseDirectionTrack();
   current.dataPaused = true; current.entryContext = null; current.approval = null;
   const s = state.setups[state.activeId];
@@ -1156,6 +1191,11 @@ async function tick() {
     const rd = readiness({ sess, intra, daily, vixPct, spot, prev, vix, nifty, vixRow, n100ok: !!n100 && (c.adv + c.dec) > 0, rowsAt: window.DASH_ROWS_AT, pcr: c.pcr });
     const tooEarly = sess.trading && !CFG.forceSignals && sess.t.mins < CFG.signalStartMin;
     const dataBad = !rd.dataOk;
+    const positionAt=Math.min(...sourcePair(nifty,vixRow));
+    positionMarketContext=sess.open && !dataBad && Number.isFinite(positionAt)
+      ? {at:positionAt,spot,vwap:c.sessionVwap,mtf:c.mtf,
+          support:below?.p,resistance:above?.p}
+      : null;
     const gateView = (tooEarly || dataBad) ? {
       cls: "wait", letter: null, grade: null, parts: [],
       headline: tooEarly ? "⏳ WARMING UP" : "⏳ WAITING FOR DATA",

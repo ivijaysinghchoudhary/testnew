@@ -727,7 +727,7 @@ function manualTradeRecord(v, now = Date.now()) {
     direction:"BUY "+dir,strike,score:"Manual",status:hasExit?"CLOSED":"OPEN",
     entryPrice:entry,exitPrice:exit,pnlPct:pnl,
     outcome:hasExit?(pnl>0?"WIN":pnl<0?"LOSS":"FLAT"):"",
-    notes:"Manual fill · expiry "+v.expiry,plan:null};
+    expiry:v.expiry,notes:"Manual fill · expiry "+v.expiry,plan:null};
 }
 window.recordManualTrade = event => {
   event.preventDefault();
@@ -798,29 +798,92 @@ function closeEntry(e, price, why) {
   e.notes = (e.notes ? e.notes + " · " : "") + why;
   saveTlog(); renderTlog(); notify(`${e.outcome} ${e.direction} ${e.strike}`, `${why} · ${e.pnlPct}%`);
 }
-function liveOf(e, spot) { // map model estimate onto the user's actual fill
-  const s = e.plan; if (!s || spot == null) return null;
-  return { s, est: estPremium(s, spot), live: e.entryPrice * (estPremium(s, spot) / s.entry) };
+// Position identity is taken only from the recorded fill and its original plan.
+function heldExpiry(e) {
+  const raw=e.plan?.expiryApi || e.expiry || (String(e.notes||"").match(/expiry (\d{4}-\d{2}-\d{2})/)||[])[1];
+  if (!raw) return null;
+  const m=String(raw).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return String(raw);
+  const months=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+  return months[+m[2]-1] ? m[3]+"-"+months[+m[2]-1]+"-"+m[1] : null;
 }
-function renderOpenPos(spot) {
-  const el = $("openPosPanel"); if (!el) return;
-  const open = tlogEntries.filter(e => e.status === "OPEN");
-  if (!open.length) { el.style.display = "none"; return; }
-  const e = open[open.length - 1], L = liveOf(e, spot);
-  el.style.display = "block";
-  if (!L) { el.className = "open-pos"; el.innerHTML = `<b>Open: ${esc(e.direction)} ${esc(e.strike)}</b> @ ₹${num(e.entryPrice)} (live estimate unavailable)`; return; }
-  const pnl = (L.live / e.entryPrice - 1) * 100;
-  el.className = "open-pos" + (pnl < 0 ? " loss" : "");
-  el.innerHTML = `<div class="open-pos-head"><b>📌 Open: ${esc(e.direction)} ${esc(e.strike)}</b><b style="color:${pnl >= 0 ? "#22c55e" : "#ef4444"}">${pnl >= 0 ? "+" : ""}${pnl.toFixed(1)}% (est.)</b></div>
-  <div class="open-pos-grid"><div class="open-pos-cell"><div class="k">Your fill</div><div class="v">₹${num(e.entryPrice)}</div></div><div class="open-pos-cell"><div class="k">Live est.</div><div class="v">₹${num(L.live)}</div></div><div class="open-pos-cell"><div class="k">SL (planned)</div><div class="v">₹${num(L.s.sl)}</div></div><div class="open-pos-cell"><div class="k">T1 / T2 / T3</div><div class="v">${L.s.t.map(x => x.toFixed(0)).join(" / ")}</div></div></div>
-  <div class="open-pos-actions" style="margin-top:8px"><input id="exitPx" type="number" step="0.05" placeholder="Exit ₹"><button class="entry-btn entry-btn-primary" onclick="exitOpenPosition('${esc(e.id)}')">Exit</button><span style="font-size:0.64rem;color:var(--muted)">Record your actual exit manually.</span></div>`;
+function heldLevels(e) {
+  if (e.reviewLevels) return {sl:e.reviewLevels.sl,targets:e.reviewLevels.targets||[]};
+  return {sl:e.plan?.sl,targets:Array.isArray(e.plan?.t)?e.plan.t:[]};
 }
-window.exitOpenPosition = id => {
-  const e = tlogEntries.find(x => x.id === id); if (!e) return;
-  const v = parseFloat(($("exitPx") || {}).value);
-  if (!(v > 0)) { alert("Enter your actual exit price."); return; }
-  closeEntry(e, v, "Manual exit"); renderOpenPos(current.spot);
-};
+function heldFeedback(e,q,setup) {
+  const levels=heldLevels(e), sl=Number(levels.sl), t1=Number(levels.targets[0]);
+  if (q && sl>0 && q.bid<=sl) return "Stop level reached on bid · review exit now.";
+  if (setup?.lifecycle==="INVALIDATED") return "Original setup invalidated · review exit. "+(setup.invalidReason||"");
+  if (q && t1>0 && q.bid>=t1) return "Target 1 reached on bid · review profit-taking.";
+  if (!q) return "Fresh matching quote unavailable · check your broker for exit or hold decisions.";
+  if (!(sl>0)) return "No stop recorded · set review levels and check your broker.";
+  return "HOLD / monitor by recorded levels · verify with your broker and trade plan.";
+}
+function renderOpenPos() {
+  try {
+    const panel=$("heldPositions"), cards=$("heldPositionCards"), legacy=$("openPosPanel");
+    if (legacy) legacy.style.display="none";
+    if (!panel || !cards) return;
+    const open=tlogEntries.filter(e=>e.status==="OPEN");
+    panel.hidden=!open.length;
+    const signature=JSON.stringify(open.map(e=>e.id));
+    if (cards.dataset.signature!==signature) {
+      cards.dataset.signature=signature;
+      cards.innerHTML=open.map(e=>{
+        const l=heldLevels(e), expiry=heldExpiry(e)||"Unknown";
+        return '<div class="open-pos" data-held-id="'+esc(e.id)+'">'+
+          '<div class="open-pos-head"><b>Fixed position · '+esc(e.direction)+' '+esc(e.strike)+'</b><span>'+esc(expiry)+'</span></div>'+
+          '<div>Actual entry ₹'+num(e.entryPrice)+'</div>'+
+          '<p data-held-quote></p><p data-held-feedback role="status"></p>'+
+          '<div data-held-levels></div>'+
+          '<details><summary>Set review levels</summary><form data-held-form="levels" class="open-pos-actions">'+
+          '<label>Stop ₹ <input name="sl" type="number" min="0.01" step="0.01" value="'+esc(l.sl||"")+'"></label>'+
+          '<label>Target 1 ₹ <input name="target" type="number" min="0.01" step="0.01" value="'+esc(l.targets[0]||"")+'"></label>'+
+          '<button class="entry-btn" type="submit">Save levels</button></form></details>'+
+          '<form data-held-form="exit" class="open-pos-actions"><label>Actual exit ₹ <input name="exit" type="number" min="0" step="0.01" required></label>'+
+          '<button class="entry-btn" type="submit">Record exit</button></form><p data-held-message role="status"></p></div>';
+      }).join("");
+    }
+    for (const card of cards.querySelectorAll("[data-held-id]")) {
+      const e=open.find(x=>x.id===card.dataset.heldId); if (!e) continue;
+      const dir=e.direction==="BUY CE"?"CE":e.direction==="BUY PE"?"PE":null;
+      const expiry=heldExpiry(e), q=dir&&expiry?quoteFor(dir,Number(e.strike),expiry):null;
+      const l=heldLevels(e), setup=e.setupId?state.setups[e.setupId]:null;
+      card.querySelector("[data-held-quote]").textContent=q
+        ? "Matching bid ₹"+num(q.bid)+" · ask ₹"+num(q.ask)+" · source "+new Date(q.at).toLocaleTimeString("en-IN",{timeZone:"Asia/Kolkata"})+" IST · gross bid change "+num((q.bid/e.entryPrice-1)*100,1)+"%"
+        : "Matching quote unavailable or stale.";
+      card.querySelector("[data-held-feedback]").textContent=heldFeedback(e,q,setup);
+      card.querySelector("[data-held-levels]").textContent="Review stop ₹"+num(l.sl)+" · targets "+(l.targets.length?l.targets.map(x=>"₹"+num(x)).join(" / "):"—");
+    }
+  } catch(err) { console.warn("[positions] display failed",err); }
+}
+function initHeldPositions() {
+  const cards=$("heldPositionCards"); if (!cards || cards.dataset.bound) return;
+  cards.dataset.bound="1";
+  cards.addEventListener("submit",event=>{
+    const form=event.target.closest("form[data-held-form]"); if (!form) return;
+    event.preventDefault();
+    const card=form.closest("[data-held-id]"), e=tlogEntries.find(x=>x.id===card?.dataset.heldId&&x.status==="OPEN");
+    if (!e) return;
+    const message=card.querySelector("[data-held-message]");
+    if (form.dataset.heldForm==="levels") {
+      const sl=Number(form.elements.sl.value), target=Number(form.elements.target.value);
+      if (!(sl>0) && !(target>0)) { message.textContent="Enter at least one level."; return; }
+      const previous=e.reviewLevels;
+      e.reviewLevels={sl:sl>0?sl:null,targets:target>0?[target]:[]};
+      try { localStorage.setItem(TLOG_LS_KEY,JSON.stringify({entries:tlogEntries})); }
+      catch { e.reviewLevels=previous; message.textContent="Could not save levels."; return; }
+      message.textContent="Review levels saved."; renderOpenPos();
+    } else {
+      const raw=form.elements.exit.value, price=Number(raw);
+      if (raw==="" || !Number.isFinite(price) || price<0) { message.textContent="Enter your actual exit price."; return; }
+      closeEntry(e,price,"Manual exit"); renderOpenPos();
+    }
+  });
+  renderOpenPos();
+  setInterval(renderOpenPos,15000);
+}
 function autoManage(spot, sess) {
   // Model estimates never close a recorded position. Actual exits are manual.
 }
@@ -1266,6 +1329,7 @@ function renderGuide() {
 let nextIn=0;
 function boot() {
   initManualTradeLog();
+  initHeldPositions();
   renderTlog();renderSigLog();renderPcr();renderGuide();
   let bookAt=0,bookBusy=false,dataAt=0,pcrAt=0,chartAt=0,dataBusy=false,pcrBusy=false,chartBusy=false,rangeSeen="",wasOpen=false;
   function pump() {

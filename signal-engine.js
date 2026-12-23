@@ -712,6 +712,48 @@ window.exportSignalHistoryCSV = () => {
 };
 
 // ───────── Trading log ─────────
+// Manual records describe completed user actions and never authorize an entry.
+function manualTradeRecord(v, now = Date.now()) {
+  const dir=v.dir, strike=Number(v.strike), entry=Number(v.entry);
+  const hasExit=String(v.exit ?? "").trim()!=="", exit=hasExit?Number(v.exit):"";
+  const at=Date.parse(v.date+"T"+v.time+":00+05:30");
+  if(!["CE","PE"].includes(dir) || !Number.isInteger(strike) || strike<=0 ||
+    !Number.isFinite(entry) || entry<=0 || (hasExit && (!Number.isFinite(exit) || exit<0)) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(v.date) || !/^\d{2}:\d{2}$/.test(v.time) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(v.expiry) || v.expiry<v.date ||
+    !Number.isFinite(at) || at>now) throw Error("Check the trade date, time, expiry and prices.");
+  const pnl=hasExit?+((exit/entry-1)*100).toFixed(1):"";
+  return {id:"M"+now+"-"+Math.random().toString(36).slice(2,9),date:v.date,time:v.time,
+    direction:"BUY "+dir,strike,score:"Manual",status:hasExit?"CLOSED":"OPEN",
+    entryPrice:entry,exitPrice:exit,pnlPct:pnl,
+    outcome:hasExit?(pnl>0?"WIN":pnl<0?"LOSS":"FLAT"):"",
+    notes:"Manual fill · expiry "+v.expiry,plan:null};
+}
+window.recordManualTrade = event => {
+  event.preventDefault();
+  const val=id=>$(id)?.value||"", status=$("manualTradeStatus");
+  try {
+    const e=manualTradeRecord({dir:val("manualDir"),strike:val("manualStrike"),
+      expiry:val("manualExpiry"),date:val("manualDate"),time:val("manualTime"),
+      entry:val("manualEntry"),exit:val("manualExit")});
+    tlogEntries.push(e);
+    try { localStorage.setItem(TLOG_LS_KEY,JSON.stringify({entries:tlogEntries})); }
+    catch(err) { tlogEntries.pop(); throw Error("Could not save to browser storage."); }
+    renderTlog(); renderOpenPos(current.spot);
+    $("manualTradeForm").reset();
+    const t=ist(); $("manualDate").value=t.date; $("manualTime").value=t.hm;
+    if(status) status.textContent="Trade saved locally.";
+  } catch(err) { if(status) status.textContent=String(err.message||err); }
+};
+function initManualTradeLog() {
+  const details=$("manualTradeLog"); if(!details) return;
+  details.addEventListener("toggle",()=>{
+    if(!details.open) return;
+    const t=ist();
+    if(!$("manualDate").value) $("manualDate").value=t.date;
+    if(!$("manualTime").value) $("manualTime").value=t.hm;
+  });
+}
 function renderTlog() {
   const tb = $("tlogBody"); if (!tb) return;
   const es = tlogEntries.slice().reverse();
@@ -1223,6 +1265,7 @@ function renderGuide() {
 // ───────── Scheduler ─────────
 let nextIn=0;
 function boot() {
+  initManualTradeLog();
   renderTlog();renderSigLog();renderPcr();renderGuide();
   let bookAt=0,bookBusy=false,dataAt=0,pcrAt=0,chartAt=0,dataBusy=false,pcrBusy=false,chartBusy=false,rangeSeen="",wasOpen=false;
   function pump() {

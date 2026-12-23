@@ -414,7 +414,7 @@
 
       <div class="entry-exec" id="entryExec">
         <div class="entry-exec-head">
-          <span>✍️ Actual fill <span class="entry-exec-hint">planned entry stays locked</span></span>
+          <span>✍️ Signal entry <span class="entry-exec-hint">requires a valid setup</span></span>
           <span id="sigEntryValidity" class="entry-validity">—</span>
         </div>
         <div class="entry-exec-row">
@@ -424,6 +424,7 @@
         </div>
         <button type="button" id="sigReassessBtn" onclick="reassessSignalEntry()" hidden>Reassess entry</button><div id="sigWindowNote"></div>
         <div id="sigActualNote" class="entry-actual-note">Enter the price you actually paid. SL and targets stay at the planned levels.</div>
+        <a href="#manualTradeLog" onclick="document.getElementById('manualTradeLog').open=true">Record a trade already taken</a>
       </div>
 
       <div class="sig-targets" id="sigTargets">
@@ -484,6 +485,21 @@
 <!-- ── TRADING LOG ── -->
 <div class="section-label">Trading Log — Signal Outcomes</div>
 <div class="tlog-wrap">
+  <details id="manualTradeLog" style="padding:12px 16px;border-bottom:1px solid var(--border)">
+    <summary>✍️ Record a trade already taken</summary>
+    <p style="font-size:.75rem;color:var(--muted)">Log your actual fill even when signal entry is paused. This records a manual trade on this device only.</p>
+    <form id="manualTradeForm" onsubmit="recordManualTrade(event)" class="entry-exec-row" style="flex-wrap:wrap">
+      <label>Direction <select id="manualDir" required><option value="CE">Buy CE</option><option value="PE">Buy PE</option></select></label>
+      <label>Strike <input id="manualStrike" type="number" min="1" step="1" required placeholder="Strike"></label>
+      <label>Expiry <input id="manualExpiry" type="date" required></label>
+      <label>Trade date (IST) <input id="manualDate" type="date" required></label>
+      <label>Time (IST) <input id="manualTime" type="time" required></label>
+      <label>Entry ₹ <input id="manualEntry" type="number" min="0.01" step="0.01" required></label>
+      <label>Exit ₹ if closed <input id="manualExit" type="number" min="0" step="0.01"></label>
+      <button type="submit" class="entry-btn entry-btn-primary">Save actual trade</button>
+    </form>
+    <p id="manualTradeStatus" role="status" style="font-size:.75rem"></p>
+  </details>
   <div class="tlog-header">
     <div>
       <div style="font-family:'Inter',sans-serif;font-size:0.8rem;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;color:var(--accent)">📓 Trading Log</div>
